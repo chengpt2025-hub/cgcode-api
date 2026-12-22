@@ -1,0 +1,1294 @@
+diff --git a/common/constants.go b/common/constants.go
+index 2b16116..0a5abb6 100644
+--- a/common/constants.go
++++ b/common/constants.go
+@@ -12,7 +12,7 @@ import (
+ 
+ var StartTime = time.Now().Unix() // unit: second
+ var Version = "v0.0.0"            // this hard coding will be replaced automatically when building, no need to manually change
+-var SystemName = "New API"
++var SystemName = "cgcode API"
+ var Footer = ""
+ var Logo = ""
+ var TopUpLink = ""
+diff --git a/web/public/logo.svg b/web/public/logo.svg
+new file mode 100644
+index 0000000..c7d6569
+--- /dev/null
++++ b/web/public/logo.svg
+@@ -0,0 +1,12 @@
++<svg width="180" height="180" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
++  <defs>
++    <linearGradient id="cgcode-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
++      <stop stop-color="#4F46E5"/>
++      <stop offset="1" stop-color="#2563EB"/>
++    </linearGradient>
++  </defs>
++  <rect width="64" height="64" rx="15" fill="url(#cgcode-bg)"/>
++  <path d="M42.5 19.5A21.5 21.5 0 1 0 42.5 44.5" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/>
++  <circle cx="45" cy="18.5" r="5" fill="#FFFFFF"/>
++  <circle cx="45" cy="45.5" r="5" fill="#FFFFFF"/>
++</svg>
+diff --git a/web/src/components/layout/components/footer.tsx b/web/src/components/layout/components/footer.tsx
+index 438fc6c..12fc535 100644
+--- a/web/src/components/layout/components/footer.tsx
++++ b/web/src/components/layout/components/footer.tsx
+@@ -42,11 +42,13 @@ interface FooterProps {
+   className?: string
+ }
+ 
+-const NEW_API_FOOTER_ATTRIBUTION_KEY = [
+-  'footer',
+-  'new' + 'api',
+-  'projectAttributionSuffix',
+-].join('.')
++// Original project repository (AGPLv3 + NOTICE Section 7 attribution must be
++// preserved by any modified version).
++const NEW_API_REPO_URL = 'https://github.com/QuantumNous/new-api'
++// Modified version source code repository (AGPLv3 Section 13: source must be
++// visibly offered to users of the modified version).
++const CGCODE_SOURCE_URL = 'https://github.com/chengpt2025-hub/cgcode-api'
++const CGCODE_LICENSE_URL = `${CGCODE_SOURCE_URL}/blob/main/LICENSE`
+ 
+ function FooterLinkItem(props: { link: FooterLink }) {
+   const { t } = useTranslation()
+@@ -121,22 +123,33 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
+   )
+ }
+ 
+-// inline=true returns just the inner span for composition in a parent flex
+-// row. inline=false wraps in a centered/right-aligned div (default).
++// AGPLv3 + NOTICE Section 7 attribution. The exact English sentence below is
++// hard-coded so it renders verbatim in every language UI; the original
++// project link and the modified-version source link are always rendered
++// independently of any administrator-configured custom footer HTML.
+ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
+-  const { t } = useTranslation()
+   const content = (
+-    <span className='text-muted-foreground/45'>
+-      &copy; {props.currentYear}{' '}
++    <span className='text-muted-foreground/45 flex flex-wrap items-center gap-x-2 gap-y-1'>
++      <span>Frontend design and development by New API contributors.</span>
+       <a
+-        href='https://github.com/QuantumNous/new-api'
++        href={NEW_API_REPO_URL}
+         target='_blank'
+         rel='noopener noreferrer'
+         className='text-foreground/70 hover:text-foreground font-medium transition-colors'
+       >
+-        {t('New API')}
++        New API
++      </a>
++      <span aria-hidden='true' className='text-muted-foreground/30'>
++        ·
++      </span>
++      <a
++        href={CGCODE_SOURCE_URL}
++        target='_blank'
++        rel='noopener noreferrer'
++        className='text-foreground/70 hover:text-foreground font-medium transition-colors'
++      >
++        Source / 源码
+       </a>
+-      . {t(NEW_API_FOOTER_ATTRIBUTION_KEY)}
+     </span>
+   )
+   if (props.inline) {
+@@ -151,73 +164,27 @@ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
+ 
+ export function Footer(props: FooterProps) {
+   const { t } = useTranslation()
+-  const {
+-    systemName,
+-    logo: systemLogo,
+-    footerHtml,
+-    demoSiteEnabled,
+-  } = useSystemConfig()
++  const { systemName, logo: systemLogo, footerHtml } = useSystemConfig()
+ 
+-  const displayLogo = systemLogo || props.logo || '/logo.png'
+-  const displayName = systemName || props.name || 'New API'
+-  const isDemoSiteMode = Boolean(demoSiteEnabled)
++  const displayLogo = systemLogo || props.logo || '/logo.svg'
++  const displayName = systemName || props.name || 'cgcode API'
+   const currentYear = new Date().getFullYear()
+ 
++  // Clean commercial footer links: always visible on the branded site,
++  // regardless of demo-site mode. Internal routes first, then the license
++  // link to the modified-version repository.
+   const fallbackColumns = useMemo<FooterColumnProps[]>(
+     () => [
+       {
+-        title: t('footer.columns.about.title'),
+-        links: [
+-          {
+-            text: t('footer.columns.about.links.aboutProject'),
+-            href: 'https://docs.newapi.pro/wiki/project-introduction/',
+-          },
+-          {
+-            text: t('footer.columns.about.links.contact'),
+-            href: 'https://docs.newapi.pro/support/community-interaction/',
+-          },
+-          {
+-            text: t('footer.columns.about.links.features'),
+-            href: 'https://docs.newapi.pro/wiki/features-introduction/',
+-          },
+-        ],
+-      },
+-      {
+-        title: t('footer.columns.docs.title'),
++        title: '接入与协议',
+         links: [
+-          {
+-            text: t('footer.columns.docs.links.quickStart'),
+-            href: 'https://docs.newapi.pro/getting-started/',
+-          },
+-          {
+-            text: t('footer.columns.docs.links.installation'),
+-            href: 'https://docs.newapi.pro/installation/',
+-          },
+-          {
+-            text: t('footer.columns.docs.links.apiDocs'),
+-            href: 'https://docs.newapi.pro/api/',
+-          },
+-        ],
+-      },
+-      {
+-        title: t('footer.columns.related.title'),
+-        links: [
+-          {
+-            text: t('footer.columns.related.links.oneApi'),
+-            href: 'https://github.com/songquanpeng/one-api',
+-          },
+-          {
+-            text: t('footer.columns.related.links.midjourney'),
+-            href: 'https://github.com/novicezk/midjourney-proxy',
+-          },
+-          {
+-            text: t('footer.columns.related.links.newApiKeyTool'),
+-            href: 'https://github.com/Calcium-Ion/new-api-key-tool',
+-          },
++          { text: '接入教程', href: '/guide' },
++          { text: '模型定价', href: '/pricing' },
++          { text: '开源协议 / License', href: CGCODE_LICENSE_URL },
+         ],
+       },
+     ],
+-    [t]
++    []
+   )
+ 
+   const displayColumns = props.columns ?? fallbackColumns
+@@ -269,25 +236,23 @@ export function Footer(props: FooterProps) {
+             </p>
+           </div>
+ 
+-          {/* Links columns */}
+-          {isDemoSiteMode && (
+-            <div className='grid grid-cols-3 gap-8 md:gap-16'>
+-              {displayColumns.map((column, index) => (
+-                <div key={index}>
+-                  <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
+-                    {t(column.title)}
+-                  </p>
+-                  <ul className='space-y-2.5'>
+-                    {column.links.map((link, linkIndex) => (
+-                      <li key={linkIndex}>
+-                        <FooterLinkItem link={link} />
+-                      </li>
+-                    ))}
+-                  </ul>
+-                </div>
+-              ))}
+-            </div>
+-          )}
++          {/* Links columns — always rendered on the branded site */}
++          <div className='grid grid-cols-1 gap-8 md:gap-16'>
++            {displayColumns.map((column, index) => (
++              <div key={index}>
++                <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
++                  {t(column.title)}
++                </p>
++                <ul className='space-y-2.5'>
++                  {column.links.map((link, linkIndex) => (
++                    <li key={linkIndex}>
++                      <FooterLinkItem link={link} />
++                    </li>
++                  ))}
++                </ul>
++              </div>
++            ))}
++          </div>
+         </div>
+ 
+         {/* Copyright + optional legal links inline on the left, project
+diff --git a/web/src/features/guide/GuidePage.tsx b/web/src/features/guide/GuidePage.tsx
+new file mode 100644
+index 0000000..d550214
+--- /dev/null
++++ b/web/src/features/guide/GuidePage.tsx
+@@ -0,0 +1,146 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { Link } from '@tanstack/react-router'
++import { Boxes, BookOpen, Sparkles } from 'lucide-react'
++
++import { Footer } from '@/components/layout/components/footer'
++import { PublicLayout } from '@/components/layout'
++import { Button } from '@/components/ui/button'
++import { Card, CardContent } from '@/components/ui/card'
++
++import { ClientTabs } from './components/ClientTabs'
++import { EndpointCard } from './components/EndpointCard'
++import { FaqAccordion } from './components/FaqAccordion'
++import { SdkCodeBlocks } from './components/SdkCodeBlocks'
++import { StepOverview } from './components/StepOverview'
++
++function SectionHeading({
++  title,
++  description,
++}: {
++  title: string
++  description?: string
++}) {
++  return (
++    <div className='space-y-1.5'>
++      <h2 className='flex items-center gap-2 text-lg font-semibold tracking-tight'>
++        <BookOpen className='size-4 text-primary' />
++        {title}
++      </h2>
++      {description && (
++        <p className='text-muted-foreground/70 text-sm'>{description}</p>
++      )}
++    </div>
++  )
++}
++
++/** 新手接入引导页：注册充值 → 创建令牌 → 客户端 / SDK 接入，公开可访问。 */
++export function GuidePage() {
++  const origin =
++    typeof window !== 'undefined' ? window.location.origin : ''
++
++  return (
++    <PublicLayout showMainContainer={false}>
++      <div className='mx-auto flex max-w-5xl flex-col gap-12 px-4 py-12 md:px-6'>
++        {/* Hero */}
++        <section className='space-y-4 text-center'>
++          <span className='bg-primary/10 text-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium'>
++            <Sparkles className='size-3.5' />
++            新手接入教程
++          </span>
++          <h1 className='text-3xl font-bold tracking-tight md:text-4xl'>
++            三步把本站模型接入你的客户端或程序
++          </h1>
++          <p className='text-muted-foreground/70 mx-auto max-w-2xl text-sm leading-relaxed'>
++            不需要技术背景：按下面步骤注册充值、创建令牌，再把接口地址和密钥填进常用客户端，
++            即可通过 OpenAI 兼容接口调用模型。
++          </p>
++        </section>
++
++        {/* 接口地址 */}
++        <section className='space-y-4'>
++          <SectionHeading
++            title='一、接口地址'
++            description='下面的地址根据当前访问站点自动生成，可直接复制使用。'
++          />
++          <EndpointCard origin={origin} />
++        </section>
++
++        {/* 三步上手 */}
++        <section className='space-y-4'>
++          <SectionHeading
++            title='二、三步快速上手'
++            description='先充值拿到额度，再创建令牌，最后接入客户端。'
++          />
++          <StepOverview />
++        </section>
++
++        {/* 客户端配置 */}
++        <section className='space-y-4'>
++          <SectionHeading
++            title='三、客户端配置指南'
++            description='选择你正在使用的客户端，按步骤填写对应字段。'
++          />
++          <ClientTabs origin={origin} />
++        </section>
++
++        {/* SDK 代码示例 */}
++        <section className='space-y-4'>
++          <SectionHeading
++            title='四、程序调用示例'
++            description='使用 OpenAI 兼容 SDK 或 curl 直接调用，地址与密钥按下方示例替换。'
++          />
++          <SdkCodeBlocks origin={origin} />
++        </section>
++
++        {/* 模型 ID 指引 */}
++        <Card>
++          <CardContent className='flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center'>
++            <div className='flex items-start gap-3'>
++              <span className='bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg'>
++                <Boxes className='size-5' />
++              </span>
++              <div className='space-y-1'>
++                <h3 className='text-sm font-semibold'>模型 ID 在哪里找？</h3>
++                <p className='text-muted-foreground/70 text-xs leading-relaxed'>
++                  模型广场 /pricing 中每个模型的名称就是调用时的 model
++                  参数，区分大小写与空格，建议直接复制，不要手写猜测。
++                </p>
++              </div>
++            </div>
++            <Button variant='outline' size='sm' render={<Link to='/pricing' />}>
++              查看模型广场
++            </Button>
++          </CardContent>
++        </Card>
++
++        {/* FAQ */}
++        <section className='space-y-4'>
++          <SectionHeading
++            title='五、常见问题'
++            description='接入、令牌、额度与流式输出等高频问题。'
++          />
++          <FaqAccordion />
++        </section>
++      </div>
++
++      <Footer />
++    </PublicLayout>
++  )
++}
+diff --git a/web/src/features/guide/components/ClientTabs.tsx b/web/src/features/guide/components/ClientTabs.tsx
+new file mode 100644
+index 0000000..a89c5bf
+--- /dev/null
++++ b/web/src/features/guide/components/ClientTabs.tsx
+@@ -0,0 +1,92 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { useState } from 'react'
++
++import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
++
++import { CLIENTS } from '../data'
++import { CopyButton } from './CopyButton'
++import { resolveFieldValue } from './EndpointCard'
++
++interface ClientTabsProps {
++  origin: string
++}
++
++/** 多客户端配置指南：Tabs 切换不同客户端的操作步骤与填写字段。 */
++export function ClientTabs({ origin }: ClientTabsProps) {
++  const [active, setActive] = useState(CLIENTS[0].id)
++
++  return (
++    <Tabs value={active} onValueChange={setActive} className='w-full'>
++      <TabsList className='flex h-auto w-full flex-wrap'>
++        {CLIENTS.map((client) => (
++          <TabsTrigger key={client.id} value={client.id} className='text-xs'>
++            {client.name}
++          </TabsTrigger>
++        ))}
++      </TabsList>
++
++      {CLIENTS.map((client) => (
++        <TabsContent key={client.id} value={client.id} className='mt-5 space-y-5'>
++          <p className='text-muted-foreground/70 text-sm'>{client.intro}</p>
++
++          <ol className='space-y-2.5'>
++            {client.steps.map((step, index) => (
++              <li key={index} className='flex gap-3 text-sm leading-relaxed'>
++                <span className='bg-primary/10 text-primary flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold'>
++                  {index + 1}
++                </span>
++                <span>{step}</span>
++              </li>
++            ))}
++          </ol>
++
++          <div className='space-y-3'>
++            {client.fields.map((field) => {
++              const value = resolveFieldValue(field.kind, field.staticValue, origin)
++              return (
++                <div
++                  key={field.label}
++                  className='bg-muted/40 space-y-1.5 rounded-xl border p-3.5'
++                >
++                  <div className='flex items-center justify-between gap-3'>
++                    <span className='text-sm font-medium'>{field.label}</span>
++                    <CopyButton text={value} />
++                  </div>
++                  <code className='text-muted-foreground block break-all text-xs'>
++                    {value}
++                  </code>
++                  {field.hint && (
++                    <p className='text-muted-foreground/70 text-xs'>{field.hint}</p>
++                  )}
++                </div>
++              )
++            })}
++          </div>
++
++          {client.note && (
++            <p className='text-muted-foreground/70 border-l-2 border-primary/30 pl-3 text-xs leading-relaxed'>
++              {client.note}
++            </p>
++          )}
++        </TabsContent>
++      ))}
++    </Tabs>
++  )
++}
+diff --git a/web/src/features/guide/components/CopyButton.tsx b/web/src/features/guide/components/CopyButton.tsx
+new file mode 100644
+index 0000000..a0d9536
+--- /dev/null
++++ b/web/src/features/guide/components/CopyButton.tsx
+@@ -0,0 +1,78 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { useEffect, useRef, useState } from 'react'
++import { Check, Copy } from 'lucide-react'
++
++import { Button } from '@/components/ui/button'
++import { copyToClipboard } from '@/lib/copy-to-clipboard'
++import { cn } from '@/lib/utils'
++
++interface CopyButtonProps {
++  text: string
++  label?: string
++  copiedLabel?: string
++  className?: string
++  size?: 'xs' | 'sm' | 'default'
++}
++
++/** 一键复制按钮：复制成功后切换为「已复制」提示，2 秒后还原。 */
++export function CopyButton({
++  text,
++  label = '复制',
++  copiedLabel = '已复制',
++  className,
++  size = 'xs',
++}: CopyButtonProps) {
++  const [copied, setCopied] = useState(false)
++  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
++
++  useEffect(() => {
++    return () => {
++      if (timerRef.current) {
++        clearTimeout(timerRef.current)
++      }
++    }
++  }, [])
++
++  const handleCopy = async () => {
++    const ok = await copyToClipboard(text)
++    if (!ok) {
++      return
++    }
++    setCopied(true)
++    if (timerRef.current) {
++      clearTimeout(timerRef.current)
++    }
++    timerRef.current = setTimeout(() => setCopied(false), 2000)
++  }
++
++  return (
++    <Button
++      type='button'
++      variant='outline'
++      size={size}
++      onClick={handleCopy}
++      className={cn('gap-1.5', className)}
++      aria-live='polite'
++    >
++      {copied ? <Check /> : <Copy />}
++      {copied ? copiedLabel : label}
++    </Button>
++  )
++}
+diff --git a/web/src/features/guide/components/EndpointCard.tsx b/web/src/features/guide/components/EndpointCard.tsx
+new file mode 100644
+index 0000000..5af49ef
+--- /dev/null
++++ b/web/src/features/guide/components/EndpointCard.tsx
+@@ -0,0 +1,87 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { Link2 } from 'lucide-react'
++
++import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
++
++import type { EndpointKind } from '../data'
++import { CopyButton } from './CopyButton'
++
++/** 依据字段类型与当前站点地址解析出可复制的实际值 */
++export function resolveFieldValue(
++  kind: EndpointKind,
++  staticValue: string | undefined,
++  origin: string
++): string {
++  switch (kind) {
++    case 'origin':
++      return origin
++    case 'origin-v1':
++      return `${origin}/v1`
++    case 'chat-endpoint':
++      return `${origin}/v1/chat/completions`
++    default:
++      return staticValue ?? ''
++  }
++}
++
++interface EndpointCardProps {
++  origin: string
++}
++
++/** 站点接口地址卡片：Base URL 与完整聊天接口地址，均可一键复制。 */
++export function EndpointCard({ origin }: EndpointCardProps) {
++  const baseUrl = `${origin}/v1`
++  const chatEndpoint = `${origin}/v1/chat/completions`
++
++  const rows = [
++    { label: 'Base URL（接口地址）', value: baseUrl, hint: '多数 OpenAI 兼容客户端填这个地址。' },
++    { label: '完整聊天接口地址', value: chatEndpoint, hint: '需要填写完整接口路径的自定义软件使用这个。' },
++  ]
++
++  return (
++    <Card>
++      <CardHeader>
++        <CardTitle className='flex items-center gap-2 text-base'>
++          <Link2 className='size-4 text-primary' />
++          接口地址
++        </CardTitle>
++      </CardHeader>
++      <CardContent className='space-y-4'>
++        {rows.map((row) => (
++          <div key={row.label} className='space-y-1.5'>
++            <div className='flex items-center justify-between gap-3'>
++              <span className='text-sm font-medium'>{row.label}</span>
++              <CopyButton text={row.value} />
++            </div>
++            <div className='bg-muted/60 flex items-center justify-between gap-3 rounded-lg border px-3 py-2'>
++              <code className='text-muted-foreground min-w-0 flex-1 break-all text-xs'>
++                {row.value}
++              </code>
++            </div>
++            <p className='text-muted-foreground/70 text-xs'>{row.hint}</p>
++          </div>
++        ))}
++        <p className='text-muted-foreground/70 text-xs'>
++          提示：部分客户端填 Base URL 需带 /v1，部分原生插件只填域名，以对应客户端的说明为准。
++        </p>
++      </CardContent>
++    </Card>
++  )
++}
+diff --git a/web/src/features/guide/components/FaqAccordion.tsx b/web/src/features/guide/components/FaqAccordion.tsx
+new file mode 100644
+index 0000000..f171878
+--- /dev/null
++++ b/web/src/features/guide/components/FaqAccordion.tsx
+@@ -0,0 +1,50 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import {
++  Accordion,
++  AccordionContent,
++  AccordionItem,
++  AccordionTrigger,
++} from '@/components/ui/accordion'
++
++import { FAQS } from '../data'
++
++/** 常见问题手风琴：高频接入与计费问题逐条展开。 */
++export function FaqAccordion() {
++  return (
++    <Accordion className='w-full'>
++      {FAQS.map((faq, index) => (
++        <AccordionItem
++          key={faq.question}
++          value={`faq-${index}`}
++          className='border-border/60'
++        >
++          <AccordionTrigger className='text-start hover:no-underline'>
++            <span className='pr-3 text-sm font-semibold'>{faq.question}</span>
++          </AccordionTrigger>
++          <AccordionContent>
++            <p className='text-muted-foreground/70 text-sm leading-relaxed'>
++              {faq.answer}
++            </p>
++          </AccordionContent>
++        </AccordionItem>
++      ))}
++    </Accordion>
++  )
++}
+diff --git a/web/src/features/guide/components/SdkCodeBlocks.tsx b/web/src/features/guide/components/SdkCodeBlocks.tsx
+new file mode 100644
+index 0000000..ec8a6cd
+--- /dev/null
++++ b/web/src/features/guide/components/SdkCodeBlocks.tsx
+@@ -0,0 +1,71 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { useState } from 'react'
++import { Terminal } from 'lucide-react'
++
++import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
++
++import { buildSnippets } from '../data'
++import { CopyButton } from './CopyButton'
++
++interface SdkCodeBlocksProps {
++  origin: string
++}
++
++/** SDK / 命令行代码示例：Python、Node.js、cURL 三个可复制代码块。 */
++export function SdkCodeBlocks({ origin }: SdkCodeBlocksProps) {
++  const snippets = buildSnippets(origin)
++  const [active, setActive] = useState(snippets[0].language)
++
++  return (
++    <Tabs value={active} onValueChange={setActive} className='w-full'>
++      <TabsList className='flex h-auto w-full flex-wrap'>
++        {snippets.map((snippet) => (
++          <TabsTrigger
++            key={snippet.language}
++            value={snippet.language}
++            className='text-xs'
++          >
++            {snippet.label}
++          </TabsTrigger>
++        ))}
++      </TabsList>
++
++      {snippets.map((snippet) => (
++        <TabsContent key={snippet.language} value={snippet.language} className='mt-5'>
++          <div className='overflow-hidden rounded-xl border bg-zinc-950 dark:bg-zinc-900'>
++            <div className='flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5'>
++              <span className='flex items-center gap-2 text-xs text-zinc-300'>
++                <Terminal className='size-3.5' />
++                {snippet.label}
++              </span>
++              <CopyButton
++                text={snippet.code}
++                className='border-white/15 bg-transparent text-zinc-200 hover:bg-white/10 hover:text-white'
++              />
++            </div>
++            <pre className='overflow-x-auto px-4 py-3.5 text-xs leading-relaxed text-zinc-100'>
++              <code>{snippet.code}</code>
++            </pre>
++          </div>
++        </TabsContent>
++      ))}
++    </Tabs>
++  )
++}
+diff --git a/web/src/features/guide/components/StepOverview.tsx b/web/src/features/guide/components/StepOverview.tsx
+new file mode 100644
+index 0000000..173c5b9
+--- /dev/null
++++ b/web/src/features/guide/components/StepOverview.tsx
+@@ -0,0 +1,79 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { Link } from '@tanstack/react-router'
++import { KeyRound, Wallet, Plug } from 'lucide-react'
++
++import { Button } from '@/components/ui/button'
++import { Card, CardContent } from '@/components/ui/card'
++
++const STEPS = [
++  {
++    icon: Wallet,
++    title: '第一步：注册 / 登录并充值',
++    description: '未注册先创建账号；登录后前往充值页，使用卡密兑换或在线支付充值额度，额度是调用模型的前提。',
++    link: { to: '/wallet', label: '前往充值页' },
++  },
++  {
++    icon: KeyRound,
++    title: '第二步：创建 API 令牌',
++    description: '进入令牌管理页新建令牌；额度模式可选无限额度或按需设置，分组按自己的需要选择，创建后复制完整 Key。',
++    link: { to: '/keys', label: '管理令牌' },
++  },
++  {
++    icon: Plug,
++    title: '第三步：复制地址与密钥接入客户端',
++    description: '复制下方 Base URL 与令牌，填入客户端的对应字段，选择模型后即可开始对话或程序调用。',
++    link: undefined,
++  },
++]
++
++/** 三步快速上手总览，带充值页 / 令牌页的直达入口。 */
++export function StepOverview() {
++  return (
++    <div className='grid gap-4 md:grid-cols-3'>
++      {STEPS.map((step, index) => (
++        <Card key={step.title} className='relative'>
++          <CardContent className='space-y-3 pt-6'>
++            <div className='flex items-center gap-3'>
++              <span className='bg-primary/10 text-primary flex size-9 items-center justify-center rounded-lg'>
++                <step.icon className='size-5' />
++              </span>
++              <span className='text-muted-foreground/50 text-xs font-medium'>
++                0{index + 1}
++              </span>
++            </div>
++            <h3 className='text-sm font-semibold'>{step.title}</h3>
++            <p className='text-muted-foreground/70 text-xs leading-relaxed'>
++              {step.description}
++            </p>
++            {step.link && (
++              <Button
++                variant='outline'
++                size='sm'
++                render={<Link to={step.link.to} />}
++              >
++                {step.link.label}
++              </Button>
++            )}
++          </CardContent>
++        </Card>
++      ))}
++    </div>
++  )
++}
+diff --git a/web/src/features/guide/data.ts b/web/src/features/guide/data.ts
+new file mode 100644
+index 0000000..bf4a07f
+--- /dev/null
++++ b/web/src/features/guide/data.ts
+@@ -0,0 +1,244 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++
++/**
++ * 新手接入引导页（/guide）静态内容与配置数据。
++ * 页面文案为中文常量，不读取 i18n 语言包。
++ */
++
++/** 字段取值类型：基于当前站点 origin 在渲染时拼装 */
++export type EndpointKind =
++  | 'origin'
++  | 'origin-v1'
++  | 'chat-endpoint'
++  | 'placeholder'
++
++export interface GuideField {
++  /** 字段名（如 API 地址 / API 密钥） */
++  label: string
++  kind: EndpointKind
++  /** placeholder 类型下的静态值 */
++  staticValue?: string
++  /** 字段下方的补充说明 */
++  hint?: string
++}
++
++export interface ClientGuide {
++  id: string
++  name: string
++  intro: string
++  /** 图形界面操作步骤（有序列表） */
++  steps: string[]
++  /** 需要填写的字段 */
++  fields: GuideField[]
++  /** 注意事项 */
++  note?: string
++}
++
++export const TOKEN_PLACEHOLDER = 'sk-在这里粘贴你的令牌'
++export const MODEL_PLACEHOLDER = '在这里替换为模型广场的模型ID'
++
++export const CLIENTS: ClientGuide[] = [
++  {
++    id: 'cherry-studio',
++    name: 'Cherry Studio',
++    intro: '桌面端图形化客户端，适合日常对话、模型对比与收藏管理。',
++    steps: [
++      '打开 Cherry Studio，进入「设置」→「模型服务」。',
++      '点击「添加服务商」，选择 OpenAI 兼容（自定义）类型。',
++      '在下方填入 API 地址与 API 密钥，保存后回到模型列表。',
++      '点击「管理」或「获取模型列表」，拉取本站可用模型即可对话。',
++    ],
++    fields: [
++      { label: 'API 地址', kind: 'origin-v1', hint: '部分版本也可只填域名，以客户端说明为准。' },
++      { label: 'API 密钥', kind: 'placeholder', staticValue: TOKEN_PLACEHOLDER },
++    ],
++    note: '若模型列表为空，请先确认令牌所属分组与模型广场在售模型一致。',
++  },
++  {
++    id: 'chatbox',
++    name: 'Chatbox',
++    intro: '轻量对话客户端，支持 OpenAI 兼容接口接入。',
++    steps: [
++      '打开 Chatbox，进入「设置」→「模型提供方」。',
++      '选择「OpenAI API 兼容」类型。',
++      '按你所用版本的提示填写 API 域名 / Host 与 API Key。',
++      '在模型列表中选择一个可用模型后开始对话。',
++    ],
++    fields: [
++      { label: 'API Host（带 /v1）', kind: 'origin-v1' },
++      { label: 'API Host（不带 /v1）', kind: 'origin', hint: '自动补全 /v1/chat/completions 的版本填这个域名。' },
++      { label: 'API Key', kind: 'placeholder', staticValue: TOKEN_PLACEHOLDER },
++    ],
++    note: '不同版本 Chatbox 对 Host 的处理不同：自动补全接口路径的版本填不带 /v1 的域名，否则填带 /v1 的地址，两个地址都已放在上方供你按提示复制。',
++  },
++  {
++    id: 'nextchat-lobe',
++    name: 'NextChat / LobeChat',
++    intro: '网页端聊天工具，支持自定义接口地址与自定义模型名。',
++    steps: [
++      '打开客户端设置中的「自定义接口 / 自定义模型」入口。',
++      '填入接口地址与 API Key。',
++      '在自定义模型名中填写模型广场的模型 ID。',
++      '保存后在对话页选择对应模型即可使用。',
++    ],
++    fields: [
++      { label: '接口地址', kind: 'origin-v1' },
++      { label: '接口地址（仅域名）', kind: 'origin', hint: '仅填域名的版本使用这个。' },
++      { label: 'API Key', kind: 'placeholder', staticValue: TOKEN_PLACEHOLDER },
++      { label: '模型名', kind: 'placeholder', staticValue: MODEL_PLACEHOLDER },
++    ],
++  },
++  {
++    id: 'cline-roo',
++    name: 'Cline / Roo Code（VS Code 插件）',
++    intro: 'VS Code 编程助手插件，适合在编辑器里调用模型写代码、改代码。',
++    steps: [
++      '在 VS Code 扩展市场安装 Cline 或 Roo Code 插件。',
++      '打开插件设置，API Provider 选择「OpenAI Compatible」。',
++      '填写 Base URL 与 API Key，Model ID 手动输入模型广场 ID。',
++      '回到对话面板发送需求，插件即按所选模型调用本站接口。',
++    ],
++    fields: [
++      { label: 'Base URL', kind: 'origin-v1' },
++      { label: 'API Key', kind: 'placeholder', staticValue: TOKEN_PLACEHOLDER },
++      { label: 'Model ID', kind: 'placeholder', staticValue: MODEL_PLACEHOLDER, hint: '模型 ID 必须与模型广场一字不差，建议直接去模型广场复制。' },
++    ],
++    note: '模型 ID 区分大小写与空格，请勿手写猜测；不确定时先到模型广场 /pricing 核对。',
++  },
++  {
++    id: 'dify',
++    name: 'Dify（工作流平台）',
++    intro: '在 Dify 中把本站模型作为 LLM 供应商接入，用于工作流与应用编排。',
++    steps: [
++      '进入 Dify「设置」→「模型供应商」。',
++      '安装「OpenAI-API-compatible」插件。',
++      '添加模型：模型类型选 LLM，填写模型名称、API Key 与接口地址。',
++      '保存后即可在应用与工作流中选择该模型。',
++    ],
++    fields: [
++      { label: '模型类型', kind: 'placeholder', staticValue: 'LLM' },
++      { label: '模型名称', kind: 'placeholder', staticValue: MODEL_PLACEHOLDER },
++      { label: 'API Key', kind: 'placeholder', staticValue: TOKEN_PLACEHOLDER },
++      { label: 'API endpoint URL', kind: 'origin-v1' },
++    ],
++  },
++]
++
++export interface FaqItem {
++  question: string
++  answer: string
++}
++
++export const FAQS: FaqItem[] = [
++  {
++    question: '提示 401 / invalid token / 无效的令牌 怎么办？',
++    answer:
++      '先检查复制的令牌是否完整（应以 sk- 开头、没有多余空格或换行）；再到令牌管理页确认该令牌没有被删除或禁用。如果令牌分组已变更或被重置，重新生成一个令牌再试。',
++  },
++  {
++    question: '提示 余额不足 / insufficient quota 怎么办？',
++    answer:
++      '说明当前令牌剩余额度已用完。请前往充值页使用卡密兑换，或通过在线支付充值，到账后再重新发起请求。',
++  },
++  {
++    question: '提示 无可用渠道 / no available channel 怎么办？',
++    answer:
++      '通常是该模型暂不支持当前令牌所属分组，或平台暂未开通该模型。可以先到模型广场换一个在售且可用的模型；若需要指定模型，联系站长开通对应分组或渠道。',
++  },
++  {
++    question: '为什么创建的 Key 显示不完整？',
++    answer:
++      '出于安全考虑，令牌列表默认只展示部分字符。请在令牌列表点击该行的「复制」按钮，复制完整 Key 后再填入客户端，不要手动截图识别。',
++  },
++  {
++    question: '支持 Claude / Gemini 模型吗？',
++    answer:
++      '只要模型广场里有对应的模型 ID，都可以通过 OpenAI 兼容接口 /v1/chat/completions 调用。注意：Claude 原生客户端若只支持 Anthropic 协议，需要确认客户端本身是否提供自定义 OpenAI 兼容端点；不支持时请使用 OpenAI 兼容客户端。',
++  },
++  {
++    question: '流式输出（打字机效果）没反应？',
++    answer:
++      '先确认客户端开启了「流式输出 / Stream」开关。本站接口完全兼容 SSE 流式协议；若关闭流式，客户端会等整段回复生成完才一次性显示，看起来就像卡住了。',
++  },
++  {
++    question: '模型 ID 在哪里找？',
++    answer:
++      '模型广场 /pricing 中每个模型的名称就是调用时的 model 参数。建议直接在模型广场复制模型 ID，避免手写时大小写、空格或连字符出错。',
++  },
++]
++
++/** 根据当前站点地址生成三个 SDK 代码示例 */
++export function buildSnippets(origin: string): {
++  language: string
++  label: string
++  code: string
++}[] {
++  const baseUrl = `${origin}/v1`
++  const chatEndpoint = `${origin}/v1/chat/completions`
++  return [
++    {
++      language: 'python',
++      label: 'Python (openai SDK)',
++      code: `from openai import OpenAI
++
++client = OpenAI(
++    base_url="${baseUrl}",
++    api_key="${TOKEN_PLACEHOLDER}",
++)
++
++response = client.chat.completions.create(
++    model="${MODEL_PLACEHOLDER}",
++    messages=[
++        {"role": "user", "content": "你好，介绍一下你自己"}
++    ],
++)
++
++print(response.choices[0].message.content)`,
++    },
++    {
++      language: 'javascript',
++      label: 'Node.js (openai SDK)',
++      code: `import OpenAI from "openai";
++
++const client = new OpenAI({
++  baseURL: "${baseUrl}",
++  apiKey: "${TOKEN_PLACEHOLDER}",
++});
++
++const response = await client.chat.completions.create({
++  model: "${MODEL_PLACEHOLDER}",
++  messages: [{ role: "user", content: "你好，介绍一下你自己" }],
++});
++
++console.log(response.choices[0].message.content);`,
++    },
++    {
++      language: 'bash',
++      label: 'cURL',
++      code: `curl ${chatEndpoint} \
++  -H "Content-Type: application/json" \
++  -H "Authorization: Bearer ${TOKEN_PLACEHOLDER}" \
++  -d '{
++    "model": "${MODEL_PLACEHOLDER}",
++    "messages": [{"role": "user", "content": "你好，介绍一下你自己"}]
++  }'`,
++    },
++  ]
++}
+diff --git a/web/src/features/guide/index.ts b/web/src/features/guide/index.ts
+new file mode 100644
+index 0000000..ebea013
+--- /dev/null
++++ b/web/src/features/guide/index.ts
+@@ -0,0 +1,19 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++export { GuidePage } from './GuidePage'
+diff --git a/web/src/hooks/use-top-nav-links.ts b/web/src/hooks/use-top-nav-links.ts
+index 5a5baa2..812aac0 100644
+--- a/web/src/hooks/use-top-nav-links.ts
++++ b/web/src/hooks/use-top-nav-links.ts
+@@ -86,6 +86,11 @@ export function useTopNavLinks(): TopNavLink[] {
+     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
+   }
+ 
++  // Guide / quick-start tutorial — public page, always reachable from the nav.
++  // Title is a hard-coded Chinese label; i18next returns the key itself when
++  // no translation entry exists, so the label renders verbatim.
++  links.push({ title: '接入教程', href: '/guide' })
++
+   // Docs (supports external links)
+   if (modules?.docs !== false) {
+     if (docsLink) {
+diff --git a/web/src/routeTree.gen.ts b/web/src/routeTree.gen.ts
+index fb551c1..775144e 100644
+--- a/web/src/routeTree.gen.ts
++++ b/web/src/routeTree.gen.ts
+@@ -29,6 +29,7 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
+ import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
+ import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
+ import { Route as AboutIndexRouteImport } from './routes/about/index'
++import { Route as GuideIndexRouteImport } from './routes/guide/index'
+ import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
+ import { Route as PricingIndexRouteImport } from './routes/pricing/index'
+ import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
+@@ -174,6 +175,11 @@ const AboutIndexRoute = AboutIndexRouteImport.update({
+   path: '/about/',
+   getParentRoute: () => rootRouteImport,
+ } as any)
++const GuideIndexRoute = GuideIndexRouteImport.update({
++  id: '/guide/',
++  path: '/guide/',
++  getParentRoute: () => rootRouteImport,
++} as any)
+ const OauthProviderRoute = OauthProviderRouteImport.update({
+   id: '/oauth/$provider',
+   path: '/oauth/$provider',
+@@ -456,6 +462,7 @@ export interface FileRoutesByFullPath {
+   '/chat2link': typeof AuthenticatedChat2linkRoute
+   '/oauth/$provider': typeof OauthProviderRoute
+   '/about/': typeof AboutIndexRoute
++  '/guide/': typeof GuideIndexRoute
+   '/pricing/': typeof PricingIndexRoute
+   '/rankings/': typeof RankingsIndexRoute
+   '/setup/': typeof SetupIndexRoute
+@@ -520,6 +527,7 @@ export interface FileRoutesByTo {
+   '/chat2link': typeof AuthenticatedChat2linkRoute
+   '/oauth/$provider': typeof OauthProviderRoute
+   '/about': typeof AboutIndexRoute
++  '/guide': typeof GuideIndexRoute
+   '/pricing': typeof PricingIndexRoute
+   '/rankings': typeof RankingsIndexRoute
+   '/setup': typeof SetupIndexRoute
+@@ -588,6 +596,7 @@ export interface FileRoutesById {
+   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
+   '/oauth/$provider': typeof OauthProviderRoute
+   '/about/': typeof AboutIndexRoute
++  '/guide/': typeof GuideIndexRoute
+   '/pricing/': typeof PricingIndexRoute
+   '/rankings/': typeof RankingsIndexRoute
+   '/setup/': typeof SetupIndexRoute
+@@ -655,6 +664,7 @@ export interface FileRouteTypes {
+     | '/chat2link'
+     | '/oauth/$provider'
+     | '/about/'
++    | '/guide/'
+     | '/pricing/'
+     | '/rankings/'
+     | '/setup/'
+@@ -719,6 +729,7 @@ export interface FileRouteTypes {
+     | '/chat2link'
+     | '/oauth/$provider'
+     | '/about'
++    | '/guide'
+     | '/pricing'
+     | '/rankings'
+     | '/setup'
+@@ -786,6 +797,7 @@ export interface FileRouteTypes {
+     | '/_authenticated/chat2link'
+     | '/oauth/$provider'
+     | '/about/'
++    | '/guide/'
+     | '/pricing/'
+     | '/rankings/'
+     | '/setup/'
+@@ -845,6 +857,7 @@ export interface RootRouteChildren {
+   errors503Route: typeof errors503Route
+   OauthProviderRoute: typeof OauthProviderRoute
+   AboutIndexRoute: typeof AboutIndexRoute
++  GuideIndexRoute: typeof GuideIndexRoute
+   PricingIndexRoute: typeof PricingIndexRoute
+   RankingsIndexRoute: typeof RankingsIndexRoute
+   SetupIndexRoute: typeof SetupIndexRoute
+@@ -993,6 +1006,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof AboutIndexRouteImport
+       parentRoute: typeof rootRouteImport
+     }
++    '/guide/': {
++      id: '/guide/'
++      path: '/guide'
++      fullPath: '/guide/'
++      preLoaderRoute: typeof GuideIndexRouteImport
++      parentRoute: typeof rootRouteImport
++    }
+     '/oauth/$provider': {
+       id: '/oauth/$provider'
+       path: '/oauth/$provider'
+@@ -1474,6 +1494,7 @@ const rootRouteChildren: RootRouteChildren = {
+   errors503Route: errors503Route,
+   OauthProviderRoute: OauthProviderRoute,
+   AboutIndexRoute: AboutIndexRoute,
++  GuideIndexRoute: GuideIndexRoute,
+   PricingIndexRoute: PricingIndexRoute,
+   RankingsIndexRoute: RankingsIndexRoute,
+   SetupIndexRoute: SetupIndexRoute,
+diff --git a/web/src/routes/guide/index.tsx b/web/src/routes/guide/index.tsx
+new file mode 100644
+index 0000000..ba18419
+--- /dev/null
++++ b/web/src/routes/guide/index.tsx
+@@ -0,0 +1,26 @@
++/*
++Copyright (C) 2023-2026 QuantumNous
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU Affero General Public License as
++published by the Free Software Foundation, either version 3 of the
++License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++GNU Affero General Public License for more details.
++
++You should have received a copy of the GNU Affero General Public License
++along with this program. If not, see <https://www.gnu.org/licenses/>.
++
++For commercial licensing, please contact support@quantumnous.com
++*/
++import { createFileRoute } from '@tanstack/react-router'
++
++import { GuidePage } from '@/features/guide'
++
++// /guide 为公开页面：未登录访客也可直接访问，不挂载鉴权守卫。
++export const Route = createFileRoute('/guide/')({
++  component: GuidePage,
++})
