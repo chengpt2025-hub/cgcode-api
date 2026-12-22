@@ -86,6 +86,11 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
+  // Guide / quick-start tutorial — public page, always reachable from the nav.
+  // Title is a hard-coded Chinese label; i18next returns the key itself when
+  // no translation entry exists, so the label renders verbatim.
+  links.push({ title: '接入教程', href: '/guide' })
+
   // Docs (supports external links)
   if (modules?.docs !== false) {
     if (docsLink) {
