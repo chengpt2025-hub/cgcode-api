@@ -1,0 +1,23 @@
+# cgcode API 反向代理配置（Caddy 2 自动申请并续期 HTTPS 证书）
+# 域名由 compose 的 caddy 服务 environment 传入 DOMAIN，此处用 {$DOMAIN} 占位。
+
+{$DOMAIN} {
+	encode gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	reverse_proxy gateway:3000 {
+		# 流式响应（SSE / 打字机逐字输出）不缓冲，立即转发给客户端
+		flush_interval -1
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-For {remote_host}
+	}
+
+	log {
+		output stdout
+	}
+}

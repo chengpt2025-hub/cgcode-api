@@ -1,0 +1,164 @@
+# cgcode API 生产部署 Compose 编排（PostgreSQL 16 + Redis 7 + Caddy 自动 HTTPS）
+#
+# 用法：
+#   1. 复制 `.env.example` 为 `.env`（install.sh 会自动生成并补齐缺失项）
+#   2. `docker compose up -d`
+#   3. 对外只暴露 80/443；网关 3000 端口仅绑定 127.0.0.1，供宿主机健康检查与初始化脚本调用
+#
+# 注意：context: ../.. 相对于本文件所在目录（deploy/server/），两层 .. 正好是仓库根目录。
+
+name: cgcode-api
+
+services:
+  gateway:
+    image: ${GATEWAY_IMAGE:-ghcr.io/chengpt2025-hub/cgcode-api:latest}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: cgcode-gateway
+    restart: always
+    command: --log-dir /app/logs
+    ports:
+      # 仅绑定回环地址：公网无法直接访问 3000，宿主机可通过 127.0.0.1 做健康检查与初始化
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+    environment:
+      # --- 会话 / 密钥（install.sh 自动生成强随机值，已存在的 .env 不会被覆盖） ---
+      - SESSION_SECRET=${SESSION_SECRET}
+      - CRYPTO_SECRET=${CRYPTO_SECRET}
+      # 渠道密钥保险库主密钥：与数据库持久绑定，启用后不可更改，否则已加密的渠道密钥无法解密！
+      - CHANNEL_KEY_SECRET=${CHANNEL_KEY_SECRET}
+      # --- 数据库 ---
+      - SQL_DSN=postgresql://${POSTGRES_USER:-cgcode}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cgcode}?sslmode=disable
+      # --- Redis ---
+      - REDIS_CONN_STRING=redis://:${REDIS_PASSWORD}@redis:6379
+      # --- HTTPS 会话 Cookie（上游源码要求：Secure=true 时必须同时配置可信 Origin） ---
+      - SESSION_COOKIE_SECURE=true
+      - SESSION_COOKIE_TRUSTED_URL=https://${DOMAIN}
+      # --- 时区与超时 ---
+      - TZ=${TZ:-Asia/Shanghai}
+      - STREAMING_TIMEOUT=300
+      - RELAY_TIMEOUT=300
+      - RELAY_IDLE_CONN_TIMEOUT=90
+      # --- 运行开关 ---
+      - ERROR_LOG_ENABLED=true
+      - BATCH_UPDATE_ENABLED=true
+      - NODE_NAME=cgcode-gateway-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - cgcode-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/status | grep -o '\"success\":[[:space:]]*true' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: cgcode-postgres
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-cgcode}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-cgcode}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - cgcode-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cgcode} -d ${POSTGRES_DB:-cgcode}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: cgcode-redis
+    restart: always
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - cgcode-net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a '${REDIS_PASSWORD}' ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: cgcode-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Caddyfile 内通过 {$DOMAIN} 读取，必须在本服务显式传入环境变量
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - gateway
+    networks:
+      - cgcode-net
+
+  backup:
+    # 轻量定时备份：postgres:16-alpine 自带 pg_dump；每 24 小时备份一次，保留 14 天
+    image: postgres:16-alpine
+    container_name: cgcode-backup
+    restart: always
+    environment:
+      - PGUSER=${POSTGRES_USER:-cgcode}
+      - PGPASSWORD=${POSTGRES_PASSWORD}
+      - PGDATABASE=${POSTGRES_DB:-cgcode}
+      - PGHOST=postgres
+      - BACKUP_RETENTION_DAYS=14
+    volumes:
+      - ./backups:/backups
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        trap 'exit 0' TERM INT
+        backup_once() {
+          ts="$$(date +%Y%m%d-%H%M%S)"
+          pg_dump -U "$$PGUSER" -d "$$PGDATABASE" | gzip > "/backups/cgcode-$$ts.sql.gz"
+          echo "[backup] dumped /backups/cgcode-$$ts.sql.gz"
+          find /backups -name "cgcode-*.sql.gz" -mtime +"$${BACKUP_RETENTION_DAYS:-14}" -delete
+        }
+        sleep 30
+        backup_once
+        while true; do
+          sleep 86400
+          backup_once
+        done
+    networks:
+      - cgcode-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_dump --version >/dev/null 2>&1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  pg_data:
+  redis_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  cgcode-net:
+    driver: bridge
