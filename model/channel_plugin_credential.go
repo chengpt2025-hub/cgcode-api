@@ -96,12 +96,41 @@ func UpdateChannelLocked(channelID int, update func(channel *Channel) error) (*C
 			return nil, err
 		}
 		if len(updates) > 0 {
-			result := DB.Model(&Channel{}).Where("id = ?", channelID).Where(map[string]any{"key": stored}).Updates(updates)
-			if result.Error != nil {
-				return nil, result.Error
-			}
-			if result.RowsAffected != 1 {
-				return nil, ErrChannelKeyChanged
+			if !common.IsKeyVaultEnabled() {
+				result := DB.Model(&Channel{}).Where("id = ?", channelID).Where(map[string]any{"key": stored}).Updates(updates)
+				if result.Error != nil {
+					return nil, result.Error
+				}
+				if result.RowsAffected != 1 {
+					return nil, ErrChannelKeyChanged
+				}
+			} else {
+				// 加密模式下密文含随机 nonce，不能用明文 Where("key", stored) 匹配密文列；
+				// 在短事务内重读并解密当前密文列与读取快照 stored 比对后再按 id 更新，保留 CAS 防覆盖语义。
+				err := DB.Transaction(func(tx *gorm.DB) error {
+					var currentStored string
+					if err := tx.Model(&Channel{}).Select("key").Where("id = ?", channelID).Limit(1).Pluck("key", &currentStored).Error; err != nil {
+						return err
+					}
+					currentPlain, err := common.DecryptChannelSecret(currentStored)
+					if err != nil {
+						return err
+					}
+					if currentPlain != stored {
+						return ErrChannelKeyChanged
+					}
+					result := tx.Model(&Channel{}).Where("id = ?", channelID).Updates(updates)
+					if result.Error != nil {
+						return result.Error
+					}
+					if result.RowsAffected != 1 {
+						return ErrChannelKeyChanged
+					}
+					return nil
+				})
+				if err != nil {
+					return nil, err
+				}
 			}
 			written = true
 		}
