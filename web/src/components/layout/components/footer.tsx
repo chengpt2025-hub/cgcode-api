@@ -42,11 +42,13 @@ interface FooterProps {
   className?: string
 }
 
-const NEW_API_FOOTER_ATTRIBUTION_KEY = [
-  'footer',
-  'new' + 'api',
-  'projectAttributionSuffix',
-].join('.')
+// Original project repository (AGPLv3 + NOTICE Section 7 attribution must be
+// preserved by any modified version).
+const NEW_API_REPO_URL = 'https://github.com/QuantumNous/new-api'
+// Modified version source code repository (AGPLv3 Section 13: source must be
+// visibly offered to users of the modified version).
+const CGCODE_SOURCE_URL = 'https://github.com/chengpt2025-hub/cgcode-api'
+const CGCODE_LICENSE_URL = `${CGCODE_SOURCE_URL}/blob/main/LICENSE`
 
 function FooterLinkItem(props: { link: FooterLink }) {
   const { t } = useTranslation()
@@ -121,22 +123,33 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
   )
 }
 
-// inline=true returns just the inner span for composition in a parent flex
-// row. inline=false wraps in a centered/right-aligned div (default).
+// AGPLv3 + NOTICE Section 7 attribution. The exact English sentence below is
+// hard-coded so it renders verbatim in every language UI; the original
+// project link and the modified-version source link are always rendered
+// independently of any administrator-configured custom footer HTML.
 function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
-  const { t } = useTranslation()
   const content = (
-    <span className='text-muted-foreground/45'>
-      &copy; {props.currentYear}{' '}
+    <span className='text-muted-foreground/45 flex flex-wrap items-center gap-x-2 gap-y-1'>
+      <span>Frontend design and development by New API contributors.</span>
       <a
-        href='https://github.com/QuantumNous/new-api'
+        href={NEW_API_REPO_URL}
         target='_blank'
         rel='noopener noreferrer'
         className='text-foreground/70 hover:text-foreground font-medium transition-colors'
       >
-        {t('New API')}
+        New API
       </a>
-      . {t(NEW_API_FOOTER_ATTRIBUTION_KEY)}
+      <span aria-hidden='true' className='text-muted-foreground/30'>
+        ·
+      </span>
+      <a
+        href={CGCODE_SOURCE_URL}
+        target='_blank'
+        rel='noopener noreferrer'
+        className='text-foreground/70 hover:text-foreground font-medium transition-colors'
+      >
+        Source / 源码
+      </a>
     </span>
   )
   if (props.inline) {
@@ -151,73 +164,27 @@ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
 
 export function Footer(props: FooterProps) {
   const { t } = useTranslation()
-  const {
-    systemName,
-    logo: systemLogo,
-    footerHtml,
-    demoSiteEnabled,
-  } = useSystemConfig()
+  const { systemName, logo: systemLogo, footerHtml } = useSystemConfig()
 
-  const displayLogo = systemLogo || props.logo || '/logo.png'
-  const displayName = systemName || props.name || 'New API'
-  const isDemoSiteMode = Boolean(demoSiteEnabled)
+  const displayLogo = systemLogo || props.logo || '/logo.svg'
+  const displayName = systemName || props.name || 'cgcode API'
   const currentYear = new Date().getFullYear()
 
+  // Clean commercial footer links: always visible on the branded site,
+  // regardless of demo-site mode. Internal routes first, then the license
+  // link to the modified-version repository.
   const fallbackColumns = useMemo<FooterColumnProps[]>(
     () => [
       {
-        title: t('footer.columns.about.title'),
+        title: '接入与协议',
         links: [
-          {
-            text: t('footer.columns.about.links.aboutProject'),
-            href: 'https://docs.newapi.pro/wiki/project-introduction/',
-          },
-          {
-            text: t('footer.columns.about.links.contact'),
-            href: 'https://docs.newapi.pro/support/community-interaction/',
-          },
-          {
-            text: t('footer.columns.about.links.features'),
-            href: 'https://docs.newapi.pro/wiki/features-introduction/',
-          },
-        ],
-      },
-      {
-        title: t('footer.columns.docs.title'),
-        links: [
-          {
-            text: t('footer.columns.docs.links.quickStart'),
-            href: 'https://docs.newapi.pro/getting-started/',
-          },
-          {
-            text: t('footer.columns.docs.links.installation'),
-            href: 'https://docs.newapi.pro/installation/',
-          },
-          {
-            text: t('footer.columns.docs.links.apiDocs'),
-            href: 'https://docs.newapi.pro/api/',
-          },
-        ],
-      },
-      {
-        title: t('footer.columns.related.title'),
-        links: [
-          {
-            text: t('footer.columns.related.links.oneApi'),
-            href: 'https://github.com/songquanpeng/one-api',
-          },
-          {
-            text: t('footer.columns.related.links.midjourney'),
-            href: 'https://github.com/novicezk/midjourney-proxy',
-          },
-          {
-            text: t('footer.columns.related.links.newApiKeyTool'),
-            href: 'https://github.com/Calcium-Ion/new-api-key-tool',
-          },
+          { text: '接入教程', href: '/guide' },
+          { text: '模型定价', href: '/pricing' },
+          { text: '开源协议 / License', href: CGCODE_LICENSE_URL },
         ],
       },
     ],
-    [t]
+    []
   )
 
   const displayColumns = props.columns ?? fallbackColumns
@@ -269,25 +236,23 @@ export function Footer(props: FooterProps) {
             </p>
           </div>
 
-          {/* Links columns */}
-          {isDemoSiteMode && (
-            <div className='grid grid-cols-3 gap-8 md:gap-16'>
-              {displayColumns.map((column, index) => (
-                <div key={index}>
-                  <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
-                    {t(column.title)}
-                  </p>
-                  <ul className='space-y-2.5'>
-                    {column.links.map((link, linkIndex) => (
-                      <li key={linkIndex}>
-                        <FooterLinkItem link={link} />
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
+          {/* Links columns — always rendered on the branded site */}
+          <div className='grid grid-cols-1 gap-8 md:gap-16'>
+            {displayColumns.map((column, index) => (
+              <div key={index}>
+                <p className='text-muted-foreground/50 mb-3 text-xs font-medium tracking-wider uppercase'>
+                  {t(column.title)}
+                </p>
+                <ul className='space-y-2.5'>
+                  {column.links.map((link, linkIndex) => (
+                    <li key={linkIndex}>
+                      <FooterLinkItem link={link} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Copyright + optional legal links inline on the left, project
