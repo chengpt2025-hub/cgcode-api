@@ -1,0 +1,40 @@
+name: tmp-gen-routetree
+
+"on":
+  push:
+    branches:
+      - feat/brand-ui-guide
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install frontend deps
+        working-directory: web
+        run: bun install --frozen-lockfile
+      - name: Build frontend and generate routeTree
+        working-directory: web
+        env:
+          DISABLE_ESLINT_PLUGIN: "true"
+          VITE_REACT_APP_VERSION: "ci"
+        run: bun run build
+      - name: Verify guide route generated
+        run: grep -n "guide" web/src/routeTree.gen.ts | head -n 10
+      - name: Commit routeTree
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add web/src/routeTree.gen.ts
+          if git diff --cached --quiet; then
+            echo "routeTree unchanged"
+          else
+            git commit -m "chore(w3): regenerate routeTree.gen.ts via TanStack Router [skip ci]"
+          fi
+          git push origin HEAD:feat/brand-ui-guide
