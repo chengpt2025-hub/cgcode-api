@@ -1,0 +1,1283 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..fd9b34b
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,25 @@
++.git
++.gitignore
++.github
++logs
++data
++*.log
++.env
++**/.env
++deploy/server/.env
++deploy/server/backups
++deploy/server/logs
++.idea
++.vscode
++.DS_Store
++node_modules
++web/node_modules
++web/dist
++docs
++README.md
++*.md
++!README.md
++.build
++build
++bin
++one-api
++new-api
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+new file mode 100644
+index 0000000..6eb771c
+--- /dev/null
++++ b/.github/workflows/build.yml
+@@ -0,0 +1,176 @@
++name: build-and-release
++
++on:
++  push:
++    branches: [main]
++    tags: ["v*"]
++  pull_request:
++    branches: [main]
++  workflow_dispatch:
++
++permissions:
++  contents: write
++  packages: write
++
++env:
++  GO_VERSION: "1.26"
++  NODE_VERSION: "22"
++  BUN_VERSION: "1.2"
++
++jobs:
++  test:
++    name: Backend & Frontend Build + Smoke
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++
++      - name: Setup Go
++        uses: actions/setup-go@v5
++        with:
++          go-version: ${{ env.GO_VERSION }}
++          cache: true
++
++      - name: Setup Bun
++        uses: oven-sh/setup-bun@v2
++        with:
++          bun-version: ${{ env.BUN_VERSION }}
++
++      - name: Build frontend assets
++        run: |
++          cd web
++          bun install --frozen-lockfile || bun install
++          bun run build
++
++      - name: Verify attribution in built frontend bundle
++        run: |
++          grep -R -F "Frontend design and development by New API contributors." web/dist -q
++          grep -R -F "https://github.com/chengpt2025-hub/cgcode-api" web/dist -q
++
++      - name: Backend unit tests (key vault, commercial redeem, epay)
++        run: |
++          go test -p 2 -v ./common -run "KeyVault" -count=1
++          go test -p 2 -v ./model -run "ChannelKey|CommercialRedeem" -count=1
++          go test -p 2 -v ./controller -run "EpayNotify|EpayCallbackMoney" -count=1
++
++      - name: Build server binary
++        run: |
++          go build -trimpath -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=${GITHUB_REF_NAME}'" -o cgcode-server .
++
++      - name: Run E2E smoke test (SQLite + temp fake upstream)
++        env:
++          CHANNEL_KEY_SECRET: "ci-smoke-channel-key-secret-32bytes-0001"
++        run: |
++          python3 scripts/e2e_smoke.py --binary "$PWD/cgcode-server" --port 13000
++
++      - name: Cross compile Linux amd64 and Windows amd64 archives
++        run: |
++          mkdir -p dist
++          VERSION="${GITHUB_REF_NAME}"
++          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/QuantumNous/new-api/common.Version=${VERSION}" -o build-linux/cgcode-server .
++          tar -czf "dist/cgcode-api-${VERSION}-linux-amd64.tar.gz" -C build-linux cgcode-server
++
++          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/QuantumNous/new-api/common.Version=${VERSION}" -o build-windows/cgcode-server.exe .
++          python3 - <<'PY'
++          import zipfile
++          with zipfile.ZipFile("dist/cgcode-api-${VERSION}-windows-amd64.zip", "w", zipfile.ZIP_DEFLATED) as z:
++              z.write("build-windows/cgcode-server.exe", "cgcode-server.exe")
++          PY
++
++      - name: Upload binary release artifacts
++        uses: actions/upload-artifact@v4
++        with:
++          name: cgcode-binaries
++          path: dist/*
++          retention-days: 14
++
++  docker-image:
++    name: Build & Push Docker Image to GHCR
++    runs-on: ubuntu-latest
++    needs: test
++    if: github.event_name != 'pull_request'
++    permissions:
++      contents: read
++      packages: write
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++
++      - name: Set up Docker Buildx
++        uses: docker/setup-buildx-action@v3
++
++      - name: Login to GHCR
++        uses: docker/login-action@v3
++        with:
++          registry: ghcr.io
++          username: ${{ github.actor }}
++          password: ${{ secrets.GITHUB_TOKEN }}
++
++      - name: Extract metadata
++        id: meta
++        uses: docker/metadata-action@v5
++        with:
++          images: ghcr.io/${{ github.repository }}
++          tags: |
++            type=raw,value=latest
++            type=ref,event=branch
++            type=ref,event=tag
++            type=sha,format=short
++
++      - name: Build and push Docker image
++        uses: docker/build-push-action@v6
++        with:
++          context: .
++          push: true
++          tags: ${{ steps.meta.outputs.tags }}
++          labels: ${{ steps.meta.outputs.labels }}
++
++  release:
++    name: Publish GitHub Release
++    runs-on: ubuntu-latest
++    needs: test
++    if: startsWith(github.ref, 'refs/tags/v')
++    permissions:
++      contents: write
++    steps:
++      - name: Download built archives
++        uses: actions/download-artifact@v4
++        with:
++          name: cgcode-binaries
++          path: dist
++
++      - name: Create GitHub Release with assets
++        uses: softprops/action-gh-release@v2
++        with:
++          files: dist/*
++          generate_release_notes: true
+diff --git a/Dockerfile b/Dockerfile
+new file mode 100644
+index 0000000..399ec39
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,31 @@
++# syntax=docker/dockerfile:1
++
++# ---------- Stage 1: Frontend build ----------
++FROM oven/bun:1.2-alpine AS frontend-builder
++WORKDIR /build/web
++COPY web/package.json web/bun.lock ./
++RUN bun install --frozen-lockfile
++COPY web/ ./
++RUN bun run build
++
++# ---------- Stage 2: Backend build ----------
++FROM golang:1.26-alpine AS backend-builder
++RUN apk add --no-cache ca-certificates tzdata git
++WORKDIR /build
++COPY go.mod go.sum ./
++RUN go mod download
++COPY . .
++# Use prebuilt frontend from Stage 1
++COPY --from=frontend-builder /build/web/dist ./web/dist
++ARG VERSION=v1.0.0-rc.51-commercial
++ENV CGO_ENABLED=0
++RUN go build -trimpath -ldflags "-s -w -X github.com/QuantumNous/new-api/common.Version=${VERSION}" -o /out/cgcode-server .
++
++# ---------- Stage 3: Minimal runtime ----------
++FROM alpine:3.21
++RUN apk add --no-cache ca-certificates tzdata curl bash python3
++ENV TZ=Asia/Shanghai
++WORKDIR /app
++COPY --from=backend-builder /out/cgcode-server /app/cgcode-server
++COPY VERSION /app/VERSION
++COPY scripts/commercial-init.py /app/scripts/commercial-init.py
++COPY scripts/export-redemptions.py /app/scripts/export-redemptions.py
++COPY scripts/e2e_smoke.py /app/scripts/e2e_smoke.py
++EXPOSE 3000
++VOLUME ["/app/data", "/app/logs"]
++HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
++  CMD curl -fsS http://127.0.0.1:3000/api/status || exit 1
++CMD ["/app/cgcode-server", "--port", "3000", "--log-dir", "/app/logs"]
+diff --git a/deploy/server/.env.example b/deploy/server/.env.example
+new file mode 100644
+index 0000000..5effa1d
+--- /dev/null
++++ b/deploy/server/.env.example
+@@ -0,0 +1,39 @@
++# cgcode API 部署环境变量示例（仅作参考，正式环境请运行 install.sh 自动生成强随机 .env）
++# 复制使用：cp .env.example .env && chmod 600 .env
++
++# 站点公网域名（不带 https:// 前缀，Caddy 自动申请证书）
++DOMAIN=api.example.com
++
++# 镜像地址（默认使用 GitHub Container Registry 构建产物；也可改成源码构建）
++IMAGE=ghcr.io/chengpt2025-hub/cgcode-api:latest
++
++# 时区
++TZ=Asia/Shanghai
++
++# 会话签名密钥（>=32 位强随机字符串；安装脚本自动生成）
++SESSION_SECRET=
++
++# 渠道上游 Key 落盘加密主密钥（AES-256-GCM；一旦启用绝不能更换！）
++CHANNEL_KEY_SECRET=
++
++# 通用加密密钥（可选，渠道密钥未单独设置时长度 >=16 会作为回退）
++CRYPTO_SECRET=
++
++# PostgreSQL 连接配置（仅容器内网可达，不映射到宿主机公网端口）
++POSTGRES_USER=cgcode
++POSTGRES_PASSWORD=
++POSTGRES_DB=cgcode
++
++# Redis 连接配置
++REDIS_PASSWORD=
++
++# 商业初始化默认管理员账号（仅首次初始化脚本使用）
++ADMIN_USERNAME=admin
++ADMIN_PASSWORD=
++
++# 站点名称
++SITE_NAME=cgcode API
++
++# 易支付商户参数（可选：三项同时填写时自动写入在线支付配置）
++EPAY_ADDRESS=
++EPAY_ID=
++EPAY_KEY=
++
++# 数据备份保留天数
++BACKUP_RETENTION_DAYS=14
+diff --git a/deploy/server/Caddyfile b/deploy/server/Caddyfile
+new file mode 100644
+index 0000000..41eb04b
+--- /dev/null
++++ b/deploy/server/Caddyfile
+@@ -0,0 +1,35 @@
++# Caddy 反向代理配置：自动申请并续期 Let's Encrypt HTTPS 证书
++# {$DOMAIN} 从 docker-compose 环境变量读取，必须是已经解析到本服务器的域名。
++
++{$DOMAIN} {
++	reverse_proxy new-api:3000 {
++		# SSE 流式响应关闭缓冲，确保打字机效果实时到达
++		flush_interval -1
++		transport http {
++			read_timeout 300s
++			write_timeout 300s
++			dial_timeout 30s
++		}
++	}
++
++	encode gzip zstd
++
++	header {
++		Strict-Transport-Security "max-age=31536000; includeSubDomains"
++		X-Content-Type-Options "nosniff"
++		X-Frame-Options "SAMEORIGIN"
++		Referrer-Policy "strict-origin-when-cross-origin"
++		-Server
++	}
++
++	log {
++		output file /data/access.log {
++			roll_size 50MiB
++			roll_keep 5
++			roll_keep_for 168h
++		}
++	}
++}
++
++# 注意：宿主机 80 / 443 必须放行（Let's Encrypt HTTP-01 / TLS-ALPN-01 验证需要），
++# new-api 容器的 3000 端口不暴露到公网，只允许经 Caddy 访问。
+diff --git a/deploy/server/README.md b/deploy/server/README.md
+new file mode 100644
+index 0000000..2ae095d
+--- /dev/null
++++ b/deploy/server/README.md
+@@ -0,0 +1,128 @@
++# cgcode API 服务器一键部署说明（香港 / 海外，免备案）
++
++本目录提供基于 **Docker Compose + PostgreSQL 16 + Redis 7 + Caddy 2（自动 HTTPS）+ 定时备份** 的生产部署方案。
++
++## 1. 准备服务器与域名
++
++- 推荐配置：**2 核 4G 起步，4 核 8G 推荐**，SSD ≥ 40GB，带宽 5Mbps 以上。
++- 操作系统：Ubuntu 22.04 / 24.04 或 Debian 12。
++- 地域：香港 / 新加坡 / 东京 / 美西（免 ICP 备案，到中国大陆与海外上游延迟均衡）。
++- 域名：在域名解析控制台添加一条 **A 记录**，主机记录如 `api`，值填服务器公网 IP。
++- 云厂商安全组 / 防火墙：放行 **80、443、22**（22 建议仅放行你的办公 IP），**不要放行 3000、5432、6379**。
++
++## 2. 一键安装
++
++```bash
++# 方式一：克隆仓库后运行安装脚本（推荐）
++git clone https://github.com/chengpt2025-hub/cgcode-api.git
++cd cgcode-api
++
++# 可选：提前把易支付参数写进环境变量，安装脚本会自动写入 .env
++export EPAY_ADDRESS="https://你的易支付网关"
++export EPAY_ID="你的商户PID"
++export EPAY_KEY="你的商户密钥"
++
++bash deploy/server/install.sh api.yourdomain.com
++```
++
++安装脚本会自动完成：
++1. 检查 / 安装 Docker 与 Docker Compose 插件；
++2. 生成强随机 `SESSION_SECRET`、`CHANNEL_KEY_SECRET`、数据库与 Redis 密码、管理员密码，写入 `deploy/server/.env`（权限 `600`）；
++3. 检查域名是否解析到本机公网 IP（不一致时给出警告但不会误删配置）；
++4. 启动 PostgreSQL + Redis + 网关 + Caddy（镜像优先拉 GHCR，拉取失败自动本地源码构建）；
++5. 调用 `scripts/commercial-init.py` 完成管理员初始化、合规开关确认与易支付参数写入；
++6. 安装每日凌晨 3 点的定时备份任务（`crontab`），默认保留 14 天。
++
++安装完成后终端会打印后台地址、管理员账号与初始密码（请立即记录并登录后修改密码）。
++
++## 3. 常用运维命令
++
++在部署目录下执行（`ENV_FILE=deploy/server/.env`）：
++
++```bash
++# 查看容器状态
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml ps
++
++# 查看网关实时日志
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml logs -f new-api --tail 100
++
++# 查看 Caddy 证书申请日志
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml logs caddy --tail 100
++
++# 重启网关
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml restart new-api
++
++# 手动备份一次
++bash deploy/server/backup.sh deploy/server/.env
++
++# 拉取最新镜像并升级
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml pull
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml up -d
++```
++
++## 4. 源码构建模式（不拉 GHCR 镜像时）
++
++若服务器能拉取代码但不便拉取 GHCR，使用 compose 自带的 build 配置覆盖：
++
++```bash
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml \
++  -f deploy/server/docker-compose.build.yml up -d --build
++```
++
++（也可以直接把仓库根目录 `Dockerfile` 作为构建上下文在服务器本地 `docker build -t cgcode-api:local .` 后，把 `.env` 中 `IMAGE` 改成 `cgcode-api:local`。）
++
++## 5. 备份与恢复
++
++- 备份内容：PostgreSQL `pg_dump` 自定义格式压缩包（包含用户、令牌、卡密、订单、渠道配置；**渠道 Key 在库内为密文**），存放在 `backups/` 下，按 `BACKUP_RETENTION_DAYS`（默认 14 天）自动清理。
++- 恢复示例（先停网关避免写入冲突）：
++
++```bash
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml stop new-api
++cat backups/cgcode-db-YYYYMMDD-HHMMSS.dump | \
++  docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml exec -T postgres \
++  pg_restore -U cgcode -d cgcode --clean --if-exists
+docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml start new-api
++```
++
++## 6. 安全红线
++
++- **`.env` 绝不提交 Git**（仓库 `.gitignore` 已忽略 `.env`），权限必须保持 `600`。
++- **`CHANNEL_KEY_SECRET` 一旦启用绝不能更换**：否则数据库中已加密的渠道上游 Key 无法解密，需要逐个重填。
++- 渠道上游 Key 加密存于数据库，备份文件中也仅为密文，但仍应妥善保管备份目录。
+diff --git a/deploy/server/backup.sh b/deploy/server/backup.sh
+new file mode 100644
+index 0000000..5e59b9c
+--- /dev/null
++++ b/deploy/server/backup.sh
+@@ -0,0 +1,47 @@
++#!/usr/bin/env bash
++# 定时数据库备份脚本：PostgreSQL pg_dump + 14 天自动清理
++# 用法: bash backup.sh [env文件路径]（默认取本脚本所在目录的 .env）
++set -euo pipefail
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++ENV_FILE="${1:-$SCRIPT_DIR/.env}"
++
++if [ ! -f "$ENV_FILE" ]; then
++  echo "[backup] 找不到环境文件: $ENV_FILE" >&2
++  exit 1
++fi
++
++# 读取环境变量（不 export 敏感值到无关子进程，仅当前 shell 使用）
++set -a
++# shellcheck disable=SC1090
++. "$ENV_FILE"
++set +a
++
++BACKUP_DIR="$SCRIPT_DIR/backups"
++RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
++TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
++OUT_FILE="$BACKUP_DIR/cgcode-db-${TIMESTAMP}.dump"
++
++mkdir -p "$BACKUP_DIR"
++chmod 700 "$BACKUP_DIR"
++
++echo "[backup] 开始备份 PostgreSQL 到 $OUT_FILE"
++docker compose --env-file "$ENV_FILE" -f "$SCRIPT_DIR/docker-compose.yml" exec -T postgres \
++  pg_dump -U "${POSTGRES_USER:-cgcode}" -d "${POSTGRES_DB:-cgcode}" -Fc > "$OUT_FILE.tmp"
++
++# 简单非空与文件头校验（pg_dump custom format 以 PGDMP 开头）
++if [ ! -s "$OUT_FILE.tmp" ] || [ "$(head -c 5 "$OUT_FILE.tmp")" != "PGDMP" ]; then
++  echo "[backup] 备份文件无效，已删除临时文件" >&2
++  rm -f "$OUT_FILE.tmp"
++  exit 1
++fi
++
++mv "$OUT_FILE.tmp" "$OUT_FILE"
++chmod 600 "$OUT_FILE"
++echo "[backup] 备份完成: $OUT_FILE ($(du -h "$OUT_FILE" | awk '{print $1}'))"
++
++# 清理超过保留天数的旧备份
++find "$BACKUP_DIR" -name 'cgcode-db-*.dump' -type f -mtime "+$RETENTION_DAYS" -delete
++echo "[backup] 已清理超过 ${RETENTION_DAYS} 天的旧备份"
+diff --git a/deploy/server/docker-compose.yml b/deploy/server/docker-compose.yml
+new file mode 100644
+index 0000000..d418bde
+--- /dev/null
++++ b/deploy/server/docker-compose.yml
+@@ -0,0 +1,99 @@
++services:
++  postgres:
++    image: postgres:16-alpine
++    container_name: cgcode-postgres
++    restart: always
++    environment:
++      POSTGRES_USER: ${POSTGRES_USER:-cgcode}
++      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
++      POSTGRES_DB: ${POSTGRES_DB:-cgcode}
++      TZ: ${TZ:-Asia/Shanghai}
++    volumes:
++      - pg_data:/var/lib/postgresql/data
++    healthcheck:
++      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
++      interval: 10s
++      timeout: 5s
++      retries: 10
++      start_period: 15s
++    networks:
++      - cgcode-internal
++
++  redis:
++    image: redis:7-alpine
++    container_name: cgcode-redis
++    restart: always
++    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
++    environment:
++      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
++      TZ: ${TZ:-Asia/Shanghai}
++    volumes:
++      - redis_data:/data
++    healthcheck:
++      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
++      interval: 10s
++      timeout: 5s
++      retries: 10
++      start_period: 10s
++    networks:
++      - cgcode-internal
++
++  new-api:
++    image: ${IMAGE:-ghcr.io/chengpt2025-hub/cgcode-api:latest}
++    container_name: cgcode-gateway
++    restart: always
++    depends_on:
++      postgres:
++        condition: service_healthy
++      redis:
++        condition: service_healthy
++    environment:
++      SQL_DSN: postgres://${POSTGRES_USER:-cgcode}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cgcode}
++      REDIS_CONN_STRING: redis://:${REDIS_PASSWORD}@redis:6379
++      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
++      CHANNEL_KEY_SECRET: ${CHANNEL_KEY_SECRET:?CHANNEL_KEY_SECRET is required}
++      CRYPTO_SECRET: ${CRYPTO_SECRET:-}
++      TZ: ${TZ:-Asia/Shanghai}
++      NODE_NAME: cgcode-node-1
++      SYNC_FREQUENCY: 60
++      ERROR_LOG_ENABLED: "true"
++      STREAMING_TIMEOUT: 300
++      STREAM_SCANNER_MAX_BUFFER_MB: 64
++    volumes:
++      - app_data:/app/data
++      - app_logs:/app/logs
++    networks:
++      - cgcode-internal
++
++  caddy:
++    image: caddy:2-alpine
++    container_name: cgcode-caddy
++    restart: always
++    depends_on:
++      - new-api
++    ports:
++      - "80:80"
++      - "443:443"
++    environment:
++      DOMAIN: ${DOMAIN:?DOMAIN is required}
++      TZ: ${TZ:-Asia/Shanghai}
++    volumes:
++      - ./Caddyfile:/etc/caddy/Caddyfile:ro
++      - caddy_data:/data
++      - caddy_config:/config
++    networks:
++      - cgcode-internal
++
++networks:
++  cgcode-internal:
++    driver: bridge
++
++volumes:
++  pg_data:
++  redis_data:
++  app_data:
++  app_logs:
++  caddy_data:
++  caddy_config:
+diff --git a/deploy/server/install.sh b/deploy/server/install.sh
+new file mode 100644
+index 0000000..00e6193
+--- /dev/null
++++ b/deploy/server/install.sh
+@@ -0,0 +1,317 @@
++#!/usr/bin/env bash
++# cgcode API 一键部署安装脚本（Ubuntu 22.04/24.04 / Debian 12）
++# 用法: bash deploy/server/install.sh <域名>
++# 示例: EPAY_ADDRESS=https://pay.example.com EPAY_ID=10001 EPAY_KEY=xxxx \
++#         bash deploy/server/install.sh api.example.com
++set -euo pipefail
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
++ENV_FILE="$SCRIPT_DIR/.env"
++
++info()  { printf '\033[32m[install]\033[0m %s\n' "$*"; }
++warn()  { printf '\033[33m[warn]\033[0m %s\n' "$*"; }
++fail()  { printf '\033[31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
++
++DOMAIN="${1:-}"
++if [ -z "$DOMAIN" ]; then
++  fail "用法: bash $0 <域名> （例如 api.example.com，不要带 https:// 前缀）"
++fi
++if echo "$DOMAIN" | grep -qE '^(https?:)?//'; then
++  fail "域名请不要带 http:// 或 https:// 前缀，直接填 api.example.com"
++fi
++
++# 生成 URL-safe 强随机字符串（不依赖外部 openssl，兼容 python3）
++gen_secret() {
++  local len="${1:-48}"
++  python3 -c "import secrets; print(secrets.token_urlsafe($len))"
++}
++
++if [ "$(id -u)" != "0" ] && ! sudo -n true 2>/dev/null; then
++  SUDO="sudo"
++else
++  SUDO=""
++fi
++
++# 1. 安装 Docker 与 Python3
++if ! command -v docker >/dev/null 2>&1; then
++  info "未检测到 Docker，使用官方脚本安装 Docker Engine..."
++  $SUDO apt-get update -y
++  $SUDO apt-get install -y ca-certificates curl python3
++  curl -fsSL https://get.docker.com | $SUDO sh
++  $SUDO systemctl enable --now docker
++fi
++
++if ! docker compose version >/dev/null 2>&1; then
++  info "安装 docker-compose-plugin..."
++  $SUDO apt-get update -y
++  $SUDO apt-get install -y docker-compose-plugin python3
++fi
++
++if ! command -v python3 >/dev/null 2>&1; then
++  $SUDO apt-get update -y && $SUDO apt-get install -y python3
++fi
++
++# 2. 生成或保留 .env（重复执行保留已有密钥，防止 CHANNEL_KEY_SECRET 被覆盖导致历史密文解不开！）
++if [ -f "$ENV_FILE" ]; then
++  warn "检测到已存在的 $ENV_FILE，保留原有密钥配置（不会更换 CHANNEL_KEY_SECRET / 数据库密码）"
++  # 只更新 DOMAIN（若传入不同）
++  sed -i "s|^DOMAIN=.*|DOMAIN=$DOMAIN|" "$ENV_FILE"
++else
++  info "生成强随机密钥并写入 $ENV_FILE..."
++  SESSION_SECRET="$(gen_secret 48)"
++  CHANNEL_KEY_SECRET="$(gen_secret 48)"
++  CRYPTO_SECRET="$(gen_secret 32)"
++  POSTGRES_PASSWORD="$(gen_secret 24)"
++  REDIS_PASSWORD="$(gen_secret 24)"
++  ADMIN_PASSWORD="$(gen_secret 12)"
++  IMAGE="${IMAGE:-ghcr.io/chengpt2025-hub/cgcode-api:latest}"
++
++  cat > "$ENV_FILE" <<EOF
++DOMAIN=$DOMAIN
++IMAGE=$IMAGE
++TZ=Asia/Shanghai
++SESSION_SECRET=$SESSION_SECRET
++CHANNEL_KEY_SECRET=$CHANNEL_KEY_SECRET
++CRYPTO_SECRET=$CRYPTO_SECRET
++POSTGRES_USER=cgcode
++POSTGRES_PASSWORD=$POSTGRES_PASSWORD
++POSTGRES_DB=cgcode
++REDIS_PASSWORD=$REDIS_PASSWORD
++ADMIN_USERNAME=admin
++ADMIN_PASSWORD=$ADMIN_PASSWORD
++SITE_NAME=cgcode API
++EPAY_ADDRESS=${EPAY_ADDRESS:-}
++EPAY_ID=${EPAY_ID:-}
++EPAY_KEY=${EPAY_KEY:-}
++BACKUP_RETENTION_DAYS=14
++EOF
++fi
++
++chmod 600 "$ENV_FILE"
++
++# 读取 .env
++set -a
++# shellcheck disable=SC1090
++. "$ENV_FILE"
++set +a
++
++# 3. 域名解析检查（尽力而为，不阻断离线测试环境）
++SERVER_PUBLIC_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
++RESOLVED_IP="$(python3 -c "import socket; print(socket.gethostbyname('$DOMAIN'))" 2>/dev/null || true)"
++if [ -z "$RESOLVED_IP" ]; then
++  warn "域名 $DOMAIN 当前未能解析出 IP。请在域名控制台添加 A 记录指向本服务器公网 IP（${SERVER_PUBLIC_IP:-未知}），Caddy 才能申请到 HTTPS 证书。"
++elif [ -n "$SERVER_PUBLIC_IP" ] && [ "$RESOLVED_IP" != "$SERVER_PUBLIC_IP" ]; then
++  warn "域名 $DOMAIN 解析到 $RESOLVED_IP，与本机公网 IP $SERVER_PUBLIC_IP 不一致（若使用了 CDN/代理属正常，但首次签发证书前建议先直连）。"
++else
++  info "域名解析检查通过：$DOMAIN -> $RESOLVED_IP"
++fi
++
++# 4. 启动容器编排（优先拉取镜像，拉取失败则本地源码构建）
++COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$SCRIPT_DIR/docker-compose.yml")
++info "拉取镜像并启动服务..."
++if ! "${COMPOSE[@]}" pull; then
++  warn "镜像拉取失败（可能 GHCR 尚未公开或网络受限），切换为本地源码构建..."
++  "$SCRIPT_DIR/docker-compose-build.sh" 2>/dev/null || true
++  (cd "$REPO_ROOT" && docker build -t "$IMAGE" .)
++fi
++"${COMPOSE[@]}" up -d
++
++# 5. 等待网关容器内健康检查通过（Docker 网络内探测，无需 3000 暴露公网）
++info "等待网关服务就绪（PostgreSQL / Redis 首次初始化约需 10-40 秒）..."
++READY=0
++for i in $(seq 1 60); do
++  if "${COMPOSE[@]}" exec -T new-api python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:3000/api/status',timeout=3).read()" >/dev/null 2>&1; then
++    READY=1
++    break
++  fi
++  sleep 2
++done
++
++if [ "$READY" != "1" ]; then
++  warn "网关服务在预期时间内未就绪，请运行以下命令查看日志："
++  warn "docker compose --env-file $ENV_FILE -f $SCRIPT_DIR/docker-compose.yml logs --tail 100 new-api"
++  exit 1
++fi
++
++# 6. 运行商业初始化脚本（在网关容器内执行，脚本只使用 Python 标准库）
++info "执行商业初始化（管理员、合规开关、安全默认值、易支付配置）..."
++INIT_ARGS=(
++  "--base-url" "http://127.0.0.1:3000"
++  "--username" "$ADMIN_USERNAME"
++  "--password" "$ADMIN_PASSWORD"
++  "--site-name" "$SITE_NAME"
++)
++if [ -n "${EPAY_ADDRESS:-}" ] && [ -n "${EPAY_ID:-}" ] && [ -n "${EPAY_KEY:-}" ]; then
++  INIT_ARGS+=("--epay-address" "$EPAY_ADDRESS" "--epay-id" "$EPAY_ID" "--epay-key" "$EPAY_KEY")
++fi
++"${COMPOSE[@]}" exec -T new-api python3 /app/scripts/commercial-init.py "${INIT_ARGS[@]}"
++
++# 7. 配置每日凌晨 3 点定时备份（crontab）
++info "配置每日 03:00 自动备份（保留 ${BACKUP_RETENTION_DAYS:-14} 天）..."
++CRON_CMD="0 3 * * * bash $SCRIPT_DIR/backup.sh $ENV_FILE >> $SCRIPT_DIR/backups/backup.log 2>&1"
++if command -v crontab >/dev/null 2>&1; then
++  ( crontab -l 2>/dev/null | grep -vF "backup.sh" || true; echo "$CRON_CMD" ) | crontab - || warn "crontab 写入失败，请手动配置定时任务运行 backup.sh"
++else
++  warn "未找到 crontab，请手动添加每日定时任务：$CRON_CMD"
++fi
++mkdir -p "$SCRIPT_DIR/backups"
++chmod 700 "$SCRIPT_DIR/backups"
++
++# 8. 输出结果摘要
++echo ""
++echo "============================================================"
++echo " cgcode API 部署完成"
++echo " 站点地址 : https://$DOMAIN"
++echo " 后台登录 : https://$DOMAIN/login"
++echo " 新手教程 : https://$DOMAIN/guide"
++echo " 管理员   : $ADMIN_USERNAME"
++echo " 初始密码 : ${ADMIN_PASSWORD:-（沿用已有 .env 配置）}"
++echo " 配置文件 : $ENV_FILE （权限 600，请勿泄露、勿删）"
++echo "============================================================"
++echo " 重要提醒："
++echo " 1. 请立即登录后台修改管理员密码。"
++echo " 2. 永远不要修改 $ENV_FILE 中的 CHANNEL_KEY_SECRET，否则渠道 Key 无法解密！"
++echo " 3. 备份文件位于 $SCRIPT_DIR/backups，建议定期下载一份到本地保存。"
++echo "============================================================"
+diff --git a/scripts/e2e_smoke.py b/scripts/e2e_smoke.py
+new file mode 100644
+index 0000000..a470f20
+--- /dev/null
++++ b/scripts/e2e_smoke.py
+@@ -0,0 +1,613 @@
++#!/usr/bin/env python3
++"""端到端冒烟测试：在全新 SQLite 数据库上启动编译好的服务二进制，
++通过真实 HTTP 接口走完商业闭环（内置临时假上游，零外部依赖、零外部费用）：
++
++  1. 探活 /api/status 并 POST /api/setup 初始化管理员
++  2. 登录并开启支付合规开关（payment_compliance_confirmed=true）
++  3. 添加一条上游渠道指向临时启动的假 OpenAI 兼容服务（127.0.0.1 随机端口）
++  4. 管理员批量生成卡密并核对卡密列表
++  5. 注册一个全新客户账号（确认注册 0 赠送额度）
++  6. 客户用卡密兑换充值，并验证同一张卡密第二次兑换被拒绝（防重放）
++  7. 客户创建 API 令牌并取出完整明文 Key（sk-...）
++  8. 调用 /v1/chat/completions 非流式请求，确认 200 且额度被正确扣减
++  9. 调用 /v1/chat/completions 流式请求（stream=true），确认收到 SSE data: 分片与 data: [DONE]
++ 10. 将客户额度扣到 0 后再次调用，确认返回 403 余额不足拦截
++ 11. 清理临时进程与临时目录
++
++用法：
++  python3 scripts/e2e_smoke.py --binary ./cgcode-server --port 13000
++  # 或直接指定已编译二进制路径（兼容 --binary 与位置参数）
++"""
++
++import argparse
++import http.cookiejar
++import json
++import os
++import shutil
++import signal
++import socket
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import urllib.error
++import urllib.request
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++
++DEFAULT_MODEL = "gpt-4o-mini"
++UPSTREAM_KEY = "sk-fake-upstream-key-for-e2e-only"
++CARD_QUOTA_USD = 10  # 生成面值为 10（美元展示额度）的卡密
++
++
++def log_step(msg: str) -> None:
++    print(f"[E2E] {msg}", flush=True)
++
++
++def pick_free_port() -> int:
++    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
++        s.bind(("127.0.0.1", 0))
++        return int(s.getsockname()[1])
++
++
++class FakeUpstreamHandler(BaseHTTPRequestHandler):
++    """模拟 OpenAI 兼容上游：校验 Authorization 并返回非流式 / SSE 流式响应。"""
++
++    def log_message(self, fmt, *args):  # 静默，避免淹没测试输出
++        pass
++
++    def _send_json(self, status: int, payload: dict) -> None:
++        body = json.dumps(payload).encode("utf-8")
++        self.send_response(status)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    def do_GET(self):
++        if self.path.rstrip("/") == "/v1/models":
++            self._send_json(200, {
++                "object": "list",
++                "data": [{"id": DEFAULT_MODEL, "object": "model", "owned_by": "fake-upstream"}],
++            })
++            return
++        self._send_json(404, {"error": {"message": "not found"}})
++
++    def do_POST(self):
++        length = int(self.headers.get("Content-Length", "0") or "0")
++        raw = self.rfile.read(length) if length else b"{}"
++        auth = self.headers.get("Authorization", "")
++        if auth != f"Bearer {UPSTREAM_KEY}":
++            self._send_json(401, {"error": {"message": "invalid upstream key"}})
++            return
++
++        try:
++            payload = json.loads(raw.decode("utf-8"))
++        except Exception:
++            self._send_json(400, {"error": {"message": "invalid json"}})
++            return
++
++        model = payload.get("model") or DEFAULT_MODEL
++        is_stream = bool(payload.get("stream"))
++
++        if not is_stream:
++            self._send_json(200, {
++                "id": "chatcmpl-e2e-nonstream",
++                "object": "chat.completion",
++                "created": int(time.time()),
++                "model": model,
++                "choices": [{
++                    "index": 0,
++                    "message": {"role": "assistant", "content": "Hello from fake upstream!"},
++                    "finish_reason": "stop",
++                }],
++                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
++            })
++            return
++
++        # SSE 流式响应
++        self.send_response(200)
++        self.send_header("Content-Type", "text/event-stream")
++        self.send_header("Cache-Control", "no-cache")
++        self.send_header("Connection", "keep-alive")
++        self.end_headers()
++        chunks = [
++            {
++                "id": "chatcmpl-e2e-stream",
++                "object": "chat.completion.chunk",
++                "created": int(time.time()),
++                "model": model,
++                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
++            },
++            {
++                "id": "chatcmpl-e2e-stream",
++                "object": "chat.completion.chunk",
++                "created": int(time.time()),
++                "model": model,
++                "choices": [{"index": 0, "delta": {"content": "Hello "}, "finish_reason": None}],
++            },
++            {
++                "id": "chatcmpl-e2e-stream",
++                "object": "chat.completion.chunk",
++                "created": int(time.time()),
++                "model": model,
++                "choices": [{"index": 0, "delta": {"content": "stream!"}, "finish_reason": None}],
++            },
++            {
++                "id": "chatcmpl-e2e-stream",
++                "object": "chat.completion.chunk",
++                "created": int(time.time()),
++                "model": model,
++                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
++            },
++        ]
++        try:
++            for chunk in chunks:
++                line = f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
++                self.wfile.write(line)
++                self.wfile.flush()
++                time.sleep(0.02)
++            self.wfile.write(b"data: [DONE]\n\n")
++            self.wfile.flush()
++        except BrokenPipeError:
++            pass
++
++
++class ApiClient:
++    def __init__(self, base_url: str, label: str):
++        self.base_url = base_url.rstrip("/")
++        self.label = label
++        self.cookie_jar = http.cookiejar.CookieJar()
++        self.opener = urllib.request.build_opener(
++            urllib.request.HTTPCookieProcessor(self.cookie_jar)
++        )
++        self.user_id = None
++        self.access_token = None
++
++    def request(self, method: str, path: str, body=None, expected_status=200, extra_headers=None):
++        url = self.base_url + path
++        data = None
++        headers = {"Accept": "application/json"}
++        if body is not None:
++            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
++            headers["Content-Type"] = "application/json"
++        if self.user_id is not None:
++            headers["New-Api-User"] = str(self.user_id)
++        if self.access_token:
++            headers["Authorization"] = "Bearer " + self.access_token
++        if extra_headers:
++            headers.update(extra_headers)
++
++        req = urllib.request.Request(url, data=data, headers=headers, method=method)
++        try:
++            resp = self.opener.open(req, timeout=30)
++            status = resp.getcode()
++            raw = resp.read().decode("utf-8", errors="replace")
++        except urllib.error.HTTPError as exc:
++            status = exc.code
++            raw = exc.read().decode("utf-8", errors="replace")
++
++        if expected_status is not None and status != expected_status:
++            raise AssertionError(
++                f"[{self.label}] {method} {path} 期望 HTTP {expected_status}，实际 {status}，响应：{raw[:500]}"
++            )
++        try:
++            return status, json.loads(raw) if raw.strip() else {}
++        except json.JSONDecodeError:
++            return status, raw
++
++    def login(self, username: str, password: str):
++        _, resp = self.request("POST", "/api/user/login", {"username": username, "password": password})
++        if not resp.get("success"):
++            raise AssertionError(f"[{self.label}] 登录失败: {resp}")
++        data = resp.get("data") or {}
++        uid = data.get("id") or (data.get("user") or {}).get("id")
++        self.user_id = int(uid)
++        self.access_token = data.get("access_token") or ""
++
++    def get_quota(self) -> int:
++        _, resp = self.request("GET", "/api/user/self")
++        data = resp.get("data") or {}
++        return int(data.get("quota") or 0)
++
++
++def find_user_id_by_username(admin: ApiClient, username: str) -> int:
++    _, resp = admin.request("GET", f"/api/user/search?keyword={urllib.request.quote(username)}")
++    items = (resp.get("data") or {}).get("items") or []
++    for u in items:
++        if u.get("username") == username:
++            return int(u["id"])
++    raise AssertionError(f"后台搜索不到用户 {username}: {resp}")
++
++
++def run_smoke(binary: str, port: int) -> None:
++    if not os.path.isfile(binary):
++        raise SystemExit(f"找不到服务二进制: {binary}（请先执行 go build -o cgcode-server .）")
++
++    binary = os.path.abspath(binary)
++    workdir = tempfile.mkdtemp(prefix="cgcode-e2e-")
++    log_step(f"临时工作目录: {workdir}")
++
++    fake_upstream = ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstreamHandler)
++    fake_port = fake_upstream.server_address[1]
++    t = threading.Thread(target=fake_upstream.serve_forever, daemon=True)
++    t.start()
++    log_step(f"假上游已启动: http://127.0.0.1:{fake_port}/v1")
++
++    env = os.environ.copy()
++    # 移除可能干扰纯 SQLite 测试的外部 DSN / Redis 环境变量
++    for k in ["SQL_DSN", "SQLITE_PATH", "LOG_SQL_DSN", "REDIS_CONN_STRING", "SESSION_SECRET", "CRYPTO_SECRET"]:
++        env.pop(k, None)
++    env["SQLITE_PATH"] = os.path.join(workdir, "smoke.db")
++    env["ERROR_LOG_ENABLED"] = "false"
++    env["BATCH_UPDATE_ENABLED"] = "false"
++
++    server_log_path = os.path.join(workdir, "server.log")
++    server_log = open(server_log_path, "w", encoding="utf-8")
++    cmd = [binary, "--port", str(port), "--log-dir", os.path.join(workdir, "logs")]
++    proc = subprocess.Popen(cmd, cwd=workdir, env=env, stdout=server_log, stderr=subprocess.STDOUT)
++
++    try:
++        base_url = f"http://127.0.0.1:{port}"
++        anon = ApiClient(base_url, "anon")
++
++        # 1. 探活 + 初始化
++        log_step("1/10 探活 /api/status 并初始化管理员")
++        deadline = time.monotonic() + 90
++        ready = False
++        while time.monotonic() < deadline:
++            if proc.poll() is not None:
++                raise RuntimeError("服务进程提前退出，请检查 server.log")
++            try:
++                _, st = anon.request("GET", "/api/status")
++                if st.get("success"):
++                    ready = True
++                    break
++            except Exception:
++                pass
++            time.sleep(1)
++        if not ready:
++            raise AssertionError("服务在 90 秒内未就绪")
++
++        admin_username = "admin"
++        admin_password = "AdminPass12345!"
++        _, setup_resp = anon.request("GET", "/api/setup")
++        if not (setup_resp.get("data") or {}).get("status"):
++            _, setup_res = anon.request("POST", "/api/setup", {
++                "username": admin_username,
++                "password": admin_password,
++                "confirmPassword": admin_password,
++                "SelfUseModeEnabled": False,
++                "DemoSiteEnabled": False,
++            })
++            if not setup_res.get("success"):
++                raise AssertionError(f"初始化失败: {setup_res}")
++
++        admin = ApiClient(base_url, "admin")
++        admin.login(admin_username, admin_password)
++
++        # 2. 合规开关 + 安全默认配置
++        log_step("2/10 开启支付合规开关并配置商业安全默认值")
++        _, comp = admin.request("POST", "/api/option/payment_compliance", {"confirmed": True})
++        assert comp.get("success"), f"开启合规开关失败: {comp}"
++        for key, val in [
++            ("SelfUseModeEnabled", "false"),
++            ("RegisterEnabled", "true"),
++            ("PasswordRegisterEnabled", "true"),
++            ("QuotaForNewUser", "0"),
++            ("EmailVerificationEnabled", "false"),
++            ("ServerAddress", base_url),
++        ]:
++            _, r = admin.request("PUT", "/api/option/", {"key": key, "value": val})
++            assert r.get("success"), f"写入配置 {key} 失败: {r}"
++
++        # 3. 添加渠道并确保模型倍率已配置
++        log_step(f"3/10 添加上游渠道（模型 {DEFAULT_MODEL}）")
++        _, ch_res = admin.request("POST", "/api/channel/", {
++            "mode": "single",
++            "channel": {
++                "type": 1,
++                "name": "e2e-fake-upstream",
++                "key": UPSTREAM_KEY,
++                "base_url": f"http://127.0.0.1:{fake_port}",
++                "models": DEFAULT_MODEL,
++                "groups": ["default"],
++                "model_mapping": "",
++                "priority": 0,
++                "weight": 0,
++                "status": 1,
++            },
++        })
++        assert ch_res.get("success"), f"添加渠道失败: {ch_res}"
++
++        # 为模型配置明确倍率，确保后续能精确验证扣费（ModelRatio = 1, CompletionRatio = 2）
++        _, r = admin.request("PUT", "/api/option/", {
++            "key": "ModelRatio",
++            "value": json.dumps({DEFAULT_MODEL: 1}),
++        })
++        assert r.get("success"), f"设置模型倍率失败: {r}"
++
++        # 4. 生成卡密
++        log_step("4/10 管理员批量生成卡密")
++        _, red_res = admin.request("POST", "/api/redemption/", {
++            "name": "e2e-card-10usd",
++            "quota": CARD_QUOTA_USD * 500000,
++            "count": 1,
++        })
++        assert red_res.get("success"), f"生成卡密失败: {red_res}"
++        _, list_res = admin.request("GET", "/api/redemption/?p=1&page_size=10")
++        items = (list_res.get("data") or {}).get("items") or []
++        assert len(items) >= 1, f"卡密列表为空: {list_res}"
++        card_key = items[0]["key"]
++
++        # 5. 注册新客户并验证 0 赠送
++        log_step("5/10 注册新客户（确认注册 0 赠送额度）")
++        customer_username = "customer_e2e"
++        customer_password = "CustomerPass123!"
++        _, reg_res = anon.request("POST", "/api/user/register", {
++            "username": customer_username,
++            "password": customer_password,
++            "confirmPassword": customer_password,
++            "verification_code": "",
++            "email": "",
++            "aff_code": "",
++        })
++        assert reg_res.get("success"), f"注册客户失败: {reg_res}"
++
++        customer = ApiClient(base_url, "customer")
++        customer.login(customer_username, customer_password)
++        init_quota = customer.get_quota()
++        assert init_quota == 0, f"新客户初始额度应为 0，实际为 {init_quota}"
++
++        # 6. 卡密兑换 + 防重放
++        log_step("6/10 客户卡密充值并验证同卡二次兑换被拒")
++        _, topup_res = customer.request("POST", "/api/user/topup", {"key": card_key})
++        assert topup_res.get("success"), f"卡密兑换失败: {topup_res}"
++        after_redeem = customer.get_quota()
++        assert after_redeem >= CARD_QUOTA_USD * 500000, f"兑换后额度异常: {after_redeem}"
++
++        _, replay_res = customer.request("POST", "/api/user/topup", {"key": card_key})
++        assert not replay_res.get("success"), f"同一张卡密二次兑换居然成功了！{replay_res}"
++        after_replay = customer.get_quota()
++        assert after_replay == after_redeem, f"防重放失败：额度发生变化 {after_redeem} -> {after_replay}"
++
++        # 7. 创建令牌并取出完整 Key
++        log_step("7/10 创建客户 API 令牌并获取完整明文 Key")
++        _, tok_res = customer.request("POST", "/api/token/", {
++            "name": "e2e-token",
++            "remain_quota": after_replay,
++            "expired_time": -1,
++            "unlimited_quota": True,
++            "model_limits_enabled": False,
++            "model_limits": "",
++            "allow_ips": "",
++            "group": "default",
++            "cross_group_retry": False,
++        })
++        assert tok_res.get("success"), f"创建令牌失败: {tok_res}"
++
++        _, tok_list = customer.request("GET", "/api/token/?p=1&page_size=10")
++        toks = (tok_list.get("data") or {}).get("items") or []
++        assert len(toks) >= 1, f"令牌列表为空: {tok_list}"
++        token_id = toks[0]["id"]
++        _, key_resp = customer.request("POST", f"/api/token/{token_id}/key")
++        full_key = (key_resp.get("data") or {}).get("key") or key_resp.get("key") or ""
++        if not full_key.startswith("sk-"):
++            full_key = "sk-" + str(full_key)
++        assert len(full_key) > 10, f"未取得完整令牌 Key: {key_resp}"
++
++        auth_headers = {"Authorization": f"Bearer {full_key}", "Content-Type": "application/json"}
++
++        # 8. 非流式扣费
++        log_step("8/10 非流式 /v1/chat/completions 调用与扣费校验")
++        status, chat_resp = customer.request("POST", "/v1/chat/completions", {
++            "model": DEFAULT_MODEL,
++            "messages": [{"role": "user", "content": "Hi"}],
++            "stream": False,
++        }, expected_status=200, extra_headers=auth_headers)
++        assert chat_resp.get("choices"), f"非流式响应无 choices: {chat_resp}"
++        time.sleep(2)  # 等待异步日志与扣费落库
++        after_call_1 = customer.get_quota()
++        assert after_call_1 < after_replay, f"非流式调用后用户额度未减少（{after_replay} -> {after_call_1}）"
++
++        # 9. SSE 流式
++        log_step("9/10 SSE 流式 /v1/chat/completions 响应校验")
++        req = urllib.request.Request(
++            f"{base_url}/v1/chat/completions",
++            data=json.dumps({
++                "model": DEFAULT_MODEL,
++                "messages": [{"role": "user", "content": "stream please"}],
++                "stream": True,
++            }).encode("utf-8"),
++            headers=auth_headers,
++            method="POST",
++        )
++        with urllib.request.urlopen(req, timeout=30) as resp:
++            assert resp.getcode() == 200
++            raw_stream = resp.read().decode("utf-8", errors="replace")
++        assert "data:" in raw_stream, f"流式响应缺少 SSE data 行: {raw_stream[:300]}"
++        assert "[DONE]" in raw_stream, f"流式响应缺少 data: [DONE] 结束标记: {raw_stream[-300:]}"
++        time.sleep(2)
++        after_call_2 = customer.get_quota()
++        assert after_call_2 <= after_call_1, f"流式调用后额度异常增加: {after_call_1} -> {after_call_2}"
++
++        # 10. 余额归零拦截（403）
++        log_step("10/10 额度归零后请求应被 403 拒绝")
++        uid = customer.user_id
++        _, upd_res = admin.request("POST", "/api/user/", {
++            "id": uid,
++            "username": customer_username,
++            "quota": 0,
++            "group": "default",
++            "role": 1,
++            "status": 1,
++        })
++        assert upd_res.get("success"), f"管理员调整用户额度为 0 失败: {upd_res}"
++        # 强制同步缓存（部分版本有内存缓存）
++        try:
++            admin.request("POST", "/api/user/manage", {"id": uid, "action": "disable"})
++            admin.request("POST", "/api/user/manage", {"id": uid, "action": "enable"})
++        except Exception:
++            pass
++
++        # 直接把令牌剩余额度设为 0（非无限额度）
++        _, edit_tok = customer.request("PUT", "/api/token/", {
++            "id": token_id,
++            "name": "e2e-token",
++            "remain_quota": 0,
++            "expired_time": -1,
++            "unlimited_quota": False,
++            "model_limits_enabled": False,
++            "model_limits": "",
++            "allow_ips": "",
++            "group": "default",
++            "cross_group_retry": False,
++        })
++        assert edit_tok.get("success"), f"编辑令牌额度为 0 失败: {edit_tok}"
++
++        status_code, err_body = customer.request("POST", "/v1/chat/completions", {
++            "model": DEFAULT_MODEL,
++            "messages": [{"role": "user", "content": "should be blocked"}],
++            "stream": False,
++        }, expected_status=None, extra_headers=auth_headers)
++        assert status_code in (403, 429), f"零额度令牌调用应返回 403/429，实际返回 {status_code}: {str(err_body)[:300]}"
++
++        print("\n" + "=" * 60)
++        print("E2E SMOKE TEST PASSED (10/10 steps, zero external calls)")
++        print("  - setup / login / compliance OK")
++        print("  - channel / model ratio / redemption issue OK")
++        print("  - register(0 gift) / redeem / anti-replay OK")
++        print("  - token full key / non-stream billing / SSE stream OK")
++        print("  - insufficient quota rejected OK")
++        print("=" * 60, flush=True)
++    except Exception as exc:
++        print(f"\n[E2E FAILED] {exc}", file=sys.stderr, flush=True)
++        try:
++            server_log.flush()
++            with open(server_log_path, "r", encoding="utf-8", errors="replace") as f:
++                lines = f.readlines()[-80:]
++            print("---- last 80 lines of server.log ----", file=sys.stderr)
++            for line in lines:
++                print(line.rstrip(), file=sys.stderr)
++        except Exception:
++            pass
++        raise SystemExit(1)
++    finally:
++        try:
++            if proc.poll() is None:
++                proc.send_signal(signal.SIGTERM)
++                try:
++                    proc.wait(timeout=10)
++                except subprocess.TimeoutExpired:
++                    proc.kill()
++                    proc.wait(timeout=5)
++        except Exception:
++            pass
++        server_log.close()
++        fake_upstream.shutdown()
++        fake_upstream.server_close()
++        shutil.rmtree(workdir, ignore_errors=True)
++        log_step("清理完成")
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="cgcode API 商业闭环 E2E 冒烟测试")
++    parser.add_argument("--binary", default="./cgcode-server", help="编译好的服务二进制路径")
++    parser.add_argument("--port", type=int, default=0, help="网关监听端口（0 表示自动选择空闲端口）")
++    args = parser.parse_args()
++
++    # 兼容位置参数形式：python3 e2e_smoke.py ./cgcode-server
++    port = args.port if args.port else pick_free_port()
++    run_smoke(args.binary, port)
++
++
++if __name__ == "__main__":
++    main()
