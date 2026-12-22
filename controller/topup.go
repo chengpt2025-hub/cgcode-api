@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -412,6 +414,50 @@ func UnlockOrder(tradeNo string) {
 	createLock.Unlock()
 }
 
+// epayCallbackMoneyToCents 把易支付回调金额（元，字符串）换算为整数分。
+// 解析失败或金额 <= 0 时返回错误；用整数分比较，避免 float64 直接 == 带来的精度误差。
+func epayCallbackMoneyToCents(paidMoneyStr string) (int64, error) {
+	trimmed := strings.TrimSpace(paidMoneyStr)
+	if trimmed == "" {
+		return 0, errors.New("callback money is empty")
+	}
+	paid, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid callback money %q", trimmed)
+	}
+	if paid <= 0 {
+		return 0, fmt.Errorf("callback money is non-positive: %q", trimmed)
+	}
+	return int64(math.Round(paid * 100)), nil
+}
+
+// verifyEpayCallbackAmount 核对易支付回调实付金额与本地订单金额是否一致。
+// 返回查到的本地订单（可能为 nil，订单不存在时）。
+//   - 订单不存在：返回 ErrTopUpNotFound，阻止入账；
+//   - 订单已是 Success：视为重复回调，放行进入 RechargeEpay 的幂等分支，不重复查金额；
+//   - 订单待支付：金额按整数分比较，解析失败、金额 <= 0 或与本地订单分不一致均拒绝入账。
+func verifyEpayCallbackAmount(tradeNo string, paidMoneyStr string) (*model.TopUp, error) {
+	if tradeNo == "" {
+		return nil, errors.New("trade_no is empty")
+	}
+	paidCents, err := epayCallbackMoneyToCents(paidMoneyStr)
+	if err != nil {
+		return nil, err
+	}
+	topUp := model.GetTopUpByTradeNo(tradeNo)
+	if topUp == nil {
+		return nil, model.ErrTopUpNotFound
+	}
+	if topUp.Status == common.TopUpStatusSuccess {
+		return topUp, nil
+	}
+	localCents := int64(math.Round(topUp.Money * 100))
+	if localCents != paidCents {
+		return topUp, fmt.Errorf("amount mismatch: local=%.2f callback=%s trade_no=%s", topUp.Money, paidMoneyStr, tradeNo)
+	}
+	return topUp, nil
+}
+
 func EpayNotify(c *gin.Context) {
 	if !isEpayWebhookEnabled() {
 		logger.LogWarn(c.Request.Context(), common.LogText("Epay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.RequestURI, c.ClientIP()))
@@ -470,6 +516,22 @@ func EpayNotify(c *gin.Context) {
 	logger.LogInfo(c.Request.Context(), common.LogText("Epay webhook signature verified trade_no=%s callback_type=%s trade_status=%s client_ip=%s verify_info=%q", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.TradeStatus, c.ClientIP(), common.GetJsonString(verifyInfo)))
 
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
+		// 金额核验（硬阻断）：回调实付金额必须与本地订单金额一致，防止支付网关
+		// 配置错误或低价通道/金额覆盖漏洞导致按高额订单入账。已成功订单由
+		// RechargeEpay 的幂等分支放行，这里不重复比对金额。
+		topUp, amountErr := verifyEpayCallbackAmount(verifyInfo.ServiceTradeNo, verifyInfo.Money)
+		if amountErr != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Epay callback amount verification rejected trade_no=%s callback_type=%s callback_money=%s client_ip=%s reason=%q", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.Money, c.ClientIP(), amountErr.Error()))
+			if _, writeErr := c.Writer.Write([]byte("fail")); writeErr != nil {
+				logger.LogError(c.Request.Context(), common.LogText("Epay webhook failed to write response trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), writeErr.Error()))
+			}
+			return
+		}
+		// 支付方式不一致仅告警不阻断：部分易支付平台 type 编码可能与订单记录略有差异，
+		// 金额核验是唯一的硬阻断项。
+		if topUp != nil && topUp.PaymentMethod != "" && verifyInfo.Type != "" && topUp.PaymentMethod != verifyInfo.Type {
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay callback payment method differs trade_no=%s order_type=%s callback_type=%s client_ip=%s", verifyInfo.ServiceTradeNo, topUp.PaymentMethod, verifyInfo.Type, c.ClientIP()))
+		}
 		// 进程内锁只是优化；重复/并发回调的正确性由 RechargeEpay 的
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
