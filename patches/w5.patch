@@ -1,0 +1,572 @@
+diff --git a/README.md b/README.md
+index f7a2e3b..4cc379c 100644
+--- a/README.md
++++ b/README.md
+@@ -1,168 +1,178 @@
+-<div align="center">
+-
+-![New API Logo](web/public/logo.png)
+-
+-# New API
+-
+-[![Go Version](https://img.shields.io/badge/go-1.26-blue)](https://go.dev/)
+-[![React](https://img.shields.io/badge/react-19-blue)](https://react.dev/)
+-[![License](https://img.shields.io/badge/license-AGPLv3-green)](./LICENSE)
+-
+-A unified AI model gateway for aggregating and distributing various LLM APIs.
+-
+-</div>
+-
+-## Overview
+-
+-New API is an open-source unified large language model (LLM) gateway and asset management system, built on top of [One API](https://github.com/songquanpeng/one-api).
+-
+-It aggregates various LLM providers into standard OpenAI-compatible interfaces, providing API key management, channel health checking, billing, and user management.
+-
+-## Quick Start
+-
+-### Using Docker Compose (Recommended)
+-
+-1. Clone the repository:
+-   ```bash
+-   git clone https://github.com/QuantumNous/new-api.git
+-   cd new-api
+-   ```
+-
+-2. Start the services:
+-   ```bash
+-   docker-compose up -d
+-   ```
+-
+-3. Access the web UI at `http://localhost:3000`. Initial admin credentials: `root` / `123456` (change immediately).
+-
+-### Using Pre-built Binaries
+-
+-Download the latest release binary from the [Releases](https://github.com/QuantumNous/new-api/releases) page, then run:
+-
+-```bash
+-./new-api
+-```
+-
+-## Documentation
+-
+-For detailed configuration, deployment, and API usage instructions, please refer to the official documentation:
+-
+-- [Documentation](https://docs.newapi.pro/)
+-- [API Reference](https://docs.newapi.pro/api/)
+-
+-## Architecture
+-
+-- **Backend**: Go (Gin), GORM, SQLite / MySQL / PostgreSQL
+-- **Frontend**: React 19, TypeScript, Tailwind CSS, TanStack Router
+-- **Auth**: Session, JWT, OAuth (GitHub, Discord, OIDC, etc.)
+-- **Billing**: Token-based quota system with configurable model ratios
+-
+-## Contributing
+-
+-Contributions are welcome! Please feel free to submit a Pull Request.
+-
+-## License
+-
+-This project is licensed under the GNU Affero General Public License v3.0 (AGPLv3). See [LICENSE](./LICENSE) for details.
+-
+-Additional terms apply under Section 7 of AGPLv3; please see [NOTICE](./NOTICE).
+-
+-## Acknowledgements
+-
+-- [One API](https://github.com/songquanpeng/one-api)
+-- All contributors and users of New API
++# cgcode API（商业大模型中转站）
++
++基于开源项目 [New API](https://github.com/QuantumNous/new-api)（`v1.0.0-rc.51`）二次开发的商业级大模型 API 网关与分发系统。保留上游 AGPLv3 协议与署名条款，在其之上补齐渠道上游 Key 加密存储、支付金额核验与卡密防重放、品牌合规页脚、新手接入教程以及生产环境一键部署能力。
++
++## 特性概览
++
++- **渠道上游 Key 落盘加密**：设置 `CHANNEL_KEY_SECRET` 后，数据库 `channels.key` 列以 AES-256-GCM 密文（`enc:v1:` 前缀）存储，读取自动解密，重启自动幂等迁移历史明文；支持 `UpdateChannelLocked` 乐观锁。
++- **支付与资金链路加固**：易支付异步回调强制核对实付金额（整数分比较）与本地订单一致才入账；卡密并发兑换与重复兑换防重放；默认关闭新用户注册赠送（`QuotaForNewUser=0`）与自用模式。
++- **商业默认开箱**：初始化脚本 `scripts/commercial-init.py` 一键完成管理员初始化、合规条款确认、安全默认值与可选易支付配置；`scripts/export-redemptions.py` 支持导出带 BOM 的 Excel CSV。
++- **合规品牌 UI**：默认站名 `cgcode API`，定制矢量 Logo，页脚硬编码保留上游英文署名原句 `Frontend design and development by New API contributors.`、原项目链接与本修改版源码链接；新增公开新手引导页 `/guide`（顶部导航「接入教程」直达，支持 Cherry Studio、Chatbox、NextChat/LobeChat、Cline/Roo Code、Dify 及 Python/Node.js/cURL 示例）。
++- **海外一键部署**：`Dockerfile` 多阶段构建 + `deploy/server/docker-compose.yml`（PostgreSQL 16 + Redis 7 + Caddy 自动 HTTPS + 定时备份）+ `deploy/server/install.sh` 自动生成强随机密钥。
++- **CI 自动构建与发布**：GitHub Actions 自动跑单测、构建前端与署名检查、端到端冒烟测试、发布 Docker 镜像到 GHCR，打 `v*` tag 自动产出 Linux / Windows 二进制压缩包与 GitHub Release。
++
++## 快速开始（生产推荐：Docker Compose）
++
++适用于香港 / 海外服务器（免 ICP 备案），推荐 Ubuntu 22.04 / 24.04，2 核 4G 起步（推荐 4 核 8G）。
++
++1. 域名解析：为你的域名添加 A 记录指向服务器公网 IP，安全组放行 `80` 与 `443`（`3000` 端口不对外暴露）。
++2. 拉取代码并运行一键安装脚本：
++
++   ```bash
++   git clone https://github.com/chengpt2025-hub/cgcode-api.git
++   cd cgcode-api
++
++   # 可选：如需同时开通微信/支付宝在线扫码，提前 export 易支付三参数
++   # export EPAY_ADDRESS="https://你的易支付地址"
++   # export EPAY_ID="商户号"
++   # export EPAY_KEY="商户密钥"
++
++   bash deploy/server/install.sh api.yourdomain.com
++   ```
++
++3. 脚本会自动安装 Docker（如未安装）、生成 `deploy/server/.env`（含随机数据库密码、`SESSION_SECRET`、`CHANNEL_KEY_SECRET`）、拉起容器并执行商业初始化，最后打印管理员初始密码。
++4. 浏览器访问 `https://api.yourdomain.com`，登录后立即修改初始密码。首次部署 Caddy 自动申请 Let's Encrypt HTTPS 证书需 1~2 分钟。
++
++详细部署说明见 [部署指南](docs/commercial/deployment-guide.md) 与 `deploy/server/README.md`。
++
++## 本地开发与手动运行
++
++### 后端
++
++需要 Go 1.26+，以及已构建好的前端静态资源：
++
++```bash
++cd web
++bun install
++bun run build
++cd ..
++go build -o cgcode-server .
++./cgcode-server --port 3000
++```
++
++未配置 `SQL_DSN` 时默认使用 SQLite（`one-api.db`）。启用渠道 Key 落盘加密请设置环境变量：
++
++```bash
++export CHANNEL_KEY_SECRET="请使用至少32位强随机字符串"
++```
++
++> **重要警告**：一旦数据库中已有渠道以加密形式存储，**绝对不要修改或清空 `CHANNEL_KEY_SECRET`**，否则已有密文无法解密！请离线妥善备份该密钥。
++
++### 商业初始化与卡密导出
++
++```bash
++# 幂等初始化（可重复执行，不会覆盖已有密钥）
++python3 scripts/commercial-init.py \
++  --base-url http://127.0.0.1:3000 \
++  --username admin --password '你的强密码' \
++  --site-name 'cgcode API'
++
++# 导出未使用卡密为 CSV（带 BOM，Excel 直接打开不乱码）
++python3 scripts/export-redemptions.py \
++  --base-url http://127.0.0.1:3000 \
++  --username admin --password-env ADMIN_PASS \
++  --status enabled --out redemptions.csv
++```
++
++### 端到端冒烟测试
++
++无需任何外部真实 Key，脚本内置临时假上游服务，完整验证注册、卡密、防重放、扣费、流式与零额度拦截：
++
++```bash
++CHANNEL_KEY_SECRET="smoke-test-secret-32bytes-abcdefgh" \
++python3 scripts/e2e_smoke.py --binary "$PWD/cgcode-server" --port 13000
++```
++
++## 商业使用文档
++
++- [服务器部署指南](docs/commercial/deployment-guide.md)
++- [易支付接入实操](docs/commercial/epay-setup.md)
++- [模型定价与毛利核算](docs/commercial/pricing-and-ratio.md)
++- [安全基线与密钥管理](docs/commercial/security.md)
++
++## 开源协议与署名说明（必读）
++
++本仓库包含对 **New API** 的修改版（Modified Version），遵循 **GNU Affero General Public License v3.0（AGPLv3）** 及原项目 `NOTICE` 中的附加条款（含第 7 条署名要求）：
++
++- 保留原始版权声明、`LICENSE`、`NOTICE`、`THIRD-PARTY-LICENSES.md` 文件，未作删改。
++- 网站前端页脚始终展示英文原句：
++  `Frontend design and development by New API contributors.`
++  以及原项目链接 `https://github.com/QuantumNous/new-api`。
++- 同时按照 AGPLv3 第 13 条向网络用户提供本修改版完整对应源代码：
++  `https://github.com/chengpt2025-hub/cgcode-api`（页脚 `Source / 源码` 链接直达）。
++- 商业修改内容详见根目录 [MODIFICATIONS.md](./MODIFICATIONS.md)。
++
++如需去除前端署名闭源商业运营，请联系上游 New API 官方获取商业授权；在未取得商业授权前，请勿删除上述署名与源码链接。
++
++## 上游致谢
++
++- 底座项目：[QuantumNous/new-api](https://github.com/QuantumNous/new-api)
++- 前端设计与开发：New API contributors
++diff --git a/docs/commercial/deployment-guide.md b/docs/commercial/deployment-guide.md
+new file mode 100644
+index 0000000..77c44de
+--- /dev/null
++++ b/docs/commercial/deployment-guide.md
+@@ -0,0 +1,194 @@
++# 部署指南（香港 / 海外服务器，免备案）
++
++本文面向零基础站长，说明如何用一台境外 Linux 服务器把 `cgcode API` 部署成可通过 HTTPS 公开访问的商业站点。
++
++## 1. 选购与准备
++
++| 项目 | 起步推荐 | 推荐配置 | 说明 |
++| --- | --- | --- | --- |
++| 地域 | 中国香港 | 香港 / 新加坡 | 免 ICP 备案，兼顾国内访问延迟与海外模型连通性 |
++| CPU / 内存 | 2 核 / 4G | 4 核 / 8G | 跑 PostgreSQL + Redis + Go 网关 + Caddy 足够 |
++| 系统盘 | SSD 40G | SSD 80G | 日志和数据库随订单增长，预留余量 |
++| 操作系统 | Ubuntu 22.04 LTS | Ubuntu 24.04 LTS | Debian 12 也可 |
++| 带宽 | 5 Mbps | 10 Mbps 或以上 | 流式输出按连接并发占用带宽 |
++
++**域名要求**：拥有一个域名（任意注册商均可，境外注册商无需实名或备案即可解析境外 IP），准备添加一条 A 记录（例如 `api.你的域名.com`）指向服务器公网 IPv4。
++
++**安全组 / 防火墙放行**：
++
++- `22/tcp`：SSH 管理（建议在云控制台限定为你自己的常用 IP）。
++- `80/tcp`、`443/tcp`：HTTP/HTTPS 访问与 Let's Encrypt 证书验证（必须放行）。
++- **不要放行** `3000`（网关内部端口）、`5432`（PostgreSQL）、`6379`（Redis）：Compose 编排里这些端口本来就没有映射到宿主机公网，双保险。
++
++## 2. 一键安装流程拆解
++
++SSH 登录服务器后执行：
++
++```bash
++apt-get update && apt-get install -y git curl python3
++git clone https://github.com/chengpt2025-hub/cgcode-api.git
++cd cgcode-api
++
++bash deploy/server/install.sh api.你的域名.com
++```
++
++如果你已经有易支付商户参数，希望装机时一并写好在线支付配置：
++
++```bash
++export EPAY_ADDRESS="https://你的易支付网关域名"
++export EPAY_ID="10001"
++export EPAY_KEY="你的32位MD5密钥"
++bash deploy/server/install.sh api.你的域名.com
++```
++
++### `install.sh` 做了哪几件事
++
++1. 检测并安装 Docker Engine 与 Compose v2 插件、Python3。
++2. 在 `deploy/server/.env` 生成并写入强随机密钥（`SESSION_SECRET`、`CHANNEL_KEY_SECRET`、`CRYPTO_SECRET`、数据库密码、Redis 密码、初始管理员密码），文件权限设为 `600`。
++   - **重复运行脚本不会覆盖已存在的 `.env` 密钥**，只会更新域名，防止换密钥后历史加密渠道 Key 解不开。
++3. 校验域名解析到本机公网 IP。
++4. 启动 4 个容器：`postgres`、`redis`、`new-api`（网关）、`caddy`（HTTPS 入口）。
++5. 在网关容器内运行 `scripts/commercial-init.py`：
++   - 自动初始化管理员（如未初始化）；
++   - 确认支付合规条款（开启卡密与在线支付入口）；
++   - 写入安全默认：`SelfUseModeEnabled=false`、`DemoSiteEnabled=false`、`RegisterEnabled=true`、`PasswordRegisterEnabled=true`、`QuotaForNewUser=0`、`EmailVerificationEnabled=false`、`SystemName=cgcode API`；
++   - 如果传入了完整易支付三参数，则写入 `PayAddress`/`EpayId`/`EpayKey` 并设置支付方式为支付宝、微信。
++6. 写入系统 crontab：每天凌晨 3 点执行 `deploy/server/backup.sh` 备份 PostgreSQL，默认保留 14 天。
++
++## 3. 部署后验证
++
++1. 浏览器打开 `https://api.你的域名.com`，确认小锁标志正常、无证书警告。
++2. 页脚确认能看到 `Frontend design and development by New API contributors.` 和 `Source / 源码` 链接（合规硬要求）。
++3. 顶部导航点击「接入教程」或直接访问 `https://api.你的域名.com/guide`，确认新手引导页可公开打开。
++4. 使用安装脚本打印的 `admin` 与初始密码登录后台，**第一时间修改密码**。
++5. 进入「系统设置 → 计费与支付」，确认「支付合规条款」已确认、卡密兑换已开启；若配置了易支付，「在线支付」开关应为开启。
++
++## 4. 配置上游渠道与倍率
++
++1. 后台左侧「渠道」→「添加渠道」：
++   - 类型按上游选（如 OpenAI、DeepSeek、Anthropic 兼容等）；
++   - 填上游 Base URL 与上游 API Key（落库后自动以 AES-256-GCM 加密，你在数据库里看不到明文）；
++   - 填写支持模型列表、分组（先用 `default`）。
++2. 保存后点该渠道的「测试」按钮，确认渠道返回正常。
++3. 进入「系统设置 → 模型定价 / 分组定价」核对模型倍率与补全倍率（参考《模型定价与毛利核算》文档），务必确认加价后不会亏本。
++
++## 5. 备份、升级与回滚
++
++### 日常备份
++
++```bash
++bash deploy/server/backup.sh deploy/server/.env
++ls -lh deploy/server/backups/
++```
++
++**强烈建议**：除了服务器本地备份，每周用 `scp` 把 `deploy/server/backups/*.dump` 下载到自己的电脑或另一台对象存储保存一份。同时把 `deploy/server/.env` 离线抄录到密码管理器（尤其是 `CHANNEL_KEY_SECRET`）。
++
++### 升级到新版本
++
++```bash
++cd cgcode-api
++git pull origin main
++
++# 拉取最新镜像（或本地构建新镜像）
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml pull || \
++  docker build -t ghcr.io/chengpt2025-hub/cgcode-api:latest .
++
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml up -d
++```
++
++升级后查看日志确认无报错：
++
++```bash
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml logs --tail=100 new-api
++```
++
++## 6. 常见部署故障排查
++
++| 现象 | 可能原因 | 处理方法 |
++| --- | --- | --- |
++| 浏览器打不开 `https://域名` | 域名未解析到本机 IP / 云安全组未放行 80、443 / Caddy 还在签证书 | `nslookup 域名` 核对 IP；云控制台放行 80/443；看 Caddy 容器日志 `logs caddy` |
++| 提示证书申请失败 | 80 端口被占用或域名解析有 AAAA 记录指向别处 | 删掉错误的 AAAA 记录；确保宿主机没有其他 nginx/apache 占用 80 |
++| 容器启动后 502 | 网关还在连数据库迁移，或 `CHANNEL_KEY_SECRET` 过短/错误 | 等 20~30 秒刷新；确认 `.env` 中 `CHANNEL_KEY_SECRET` 非空 |
++| 换过 `.env` 后渠道全部报解密失败 | `CHANNEL_KEY_SECRET` 被改动 | 恢复原 `CHANNEL_KEY_SECRET` 并重启网关；无法恢复时逐个渠道重新填写上游 Key 保存 |
++| 注册收不到验证码邮件 | 默认未开启邮箱验证（防止没配 SMTP 卡死注册） | 如需邮箱验证，自行在「系统设置」配置 SMTP 后再开启 `EmailVerificationEnabled` |
+diff --git a/docs/commercial/epay-setup.md b/docs/commercial/epay-setup.md
+new file mode 100644
+index 0000000..3c1e22b
+--- /dev/null
++++ b/docs/commercial/epay-setup.md
+@@ -0,0 +1,113 @@
++# 易支付接入实操（微信 / 支付宝扫码收款）
++
++本站默认收款方式为「**卡密/兑换码充值 + 易支付在线扫码（微信、支付宝）**」。本指南说明易支付参数获取、后台填写与上线验收步骤。
++
++## 1. 先分清两种收款方式
++
++| 方式 | 客户体验 | 适用阶段 |
++| --- | --- | --- |
++| 卡密充值 | 客户通过你指定的渠道（私域微信/支付宝转账、发卡平台等）付款拿到卡密，在网站「钱包」粘贴卡密自动兑换额度 | **冷启动首选**：不需要支付商户号、零手续费平台抽成、当天就能开卖 |
++| 易支付在线扫码 | 客户在「钱包」选充值金额，网站调起易支付收银台，客户微信/支付宝扫码后自动到账 | 有公域流量、希望 7×24 小时无人值守自动发货时开启 |
++
++建议先用卡密跑通商业闭环，再申请易支付商户并叠加在线支付。
++
++## 2. 易支付三参数从哪里拿
++
++在易支付平台商户后台找到「开发设置 / 接口信息 / 商户资料」页面，记录以下三项：
++
++- **接口地址（`PayAddress`）**：例如 `https://pay.xxx.com`（不要带 `/submit.php` 或 `/api.php`，只填站点根域名，不带末尾斜杠）。
++- **商户 ID / 商户号（`EpayId`，也叫 PID）**：一串数字，例如 `10001`。
++- **商户密钥（`EpayKey`，MD5 密钥）**：一串长随机字符，不要泄露给任何人。
++
++> 安全提示：密钥不要发在公开群、不要写进代码或提交到 Git。部署脚本通过环境变量写入服务器本地 `.env`，后端接口也会脱敏显示。
++
++## 3. 配置方式（二选一）
++
++### 方式 A：部署安装时自动写入（推荐）
++
++执行一键安装前导出环境变量：
++
++```bash
++export EPAY_ADDRESS="https://pay.xxx.com"
++export EPAY_ID="10001"
++export EPAY_KEY="你的商户密钥"
++bash deploy/server/install.sh api.你的域名.com
++```
++
++或者在已部署好的服务器上重新运行初始化脚本（**幂等，不会重置已有用户或卡密**）：
++
++```bash
++cd cgcode-api
++set -a; . deploy/server/.env; set +a
++docker compose --env-file deploy/server/.env -f deploy/server/docker-compose.yml exec -T new-api \
++  python3 /app/scripts/commercial-init.py \
++  --base-url http://127.0.0.1:3000 \
++  --username "$ADMIN_USERNAME" --password "$ADMIN_PASSWORD" \
++  --site-name "cgcode API" \
++  --epay-address "https://pay.xxx.com" \
++  --epay-id "10001" --epay-key "你的商户密钥"
++```
++
++### 方式 B：后台手动填写
++
++1. 管理员登录网站，进入「系统设置」→「计费与支付」→「支付网关」。
++2. 确认「支付合规条款」已确认（未确认时支付、卡密、订阅均处于关闭状态——这是上游合规保护开关）。
++3. 在「Epay 网关 / 易支付配置」处填写：
++   - Epay 端点 / 接口地址：`https://pay.xxx.com`
++   - 商户 ID：`10001`
++   - Epay 密钥：你的 MD5 密钥
++4. 核对支付方式列表为 `支付宝 (alipay)` 与 `微信 (wxpay)`，保存设置。
++5. 确认「站点地址 / ServerAddress」填写为你的**公网 HTTPS 域名**（例如 `https://api.你的域名.com`，结尾不带 `/`），否则异步回调 URL 拼出来会指向 `localhost` 导致无法入账。
++
++## 4. 回调地址与防火墙要求
++
++易支付平台支付成功后，会请求你网站的回调接口：
++
++```
++https://api.你的域名.com/api/user/epay/notify
++```
++
++请务必保证：
++
++1. 域名已完成 A 记录解析且 Caddy 已签发 HTTPS 证书（用外网手机流量访问该网址能打开本站，而不是只在自己电脑改 hosts 能打开）。
++2. 服务器安全组 80 与 443 端口对公网开放（不能仅对管理员 IP 开放，否则易支付服务器无法回调）。
++3. 回调路径是 `/api/user/epay/notify`（本系统同时兼容 GET 与 POST 通知）。
++
++## 5. 商业加固说明：金额核验与幂等
++
++本修改版对易支付回调增加了严格的资金安全校验（代码位置 `controller/topup.go`）：
++
++- **金额一致性硬阻断**：验签通过后、入账前，会把回调里的 `money`（单位元）按 `math.Round(paid*100)` 转成整数「分」，与本地订单 `Money*100` 的整数「分」对比。
++  - 若回调金额为 `0.01` 而本地订单是 `10.00`，**直接返回 `fail` 并写错误日志，拒绝入账**，用户额度不变。
++  - 若回调金额为空、非数字、负数或 0，同样拒绝。
++  - 订单不存在时不入账并返回 `fail`。
++- **防重复回调入账**：已成功订单走数据库事务内状态校验（行锁 / 条件更新），同一笔订单收到多次成功通知只加一次额度。
++- **支付方式差异只告警**：如果平台回传的支付类型字符串与下单时记录不同，仅记录告警日志不阻断入账，避免因平台编码差异漏单。
++
++## 6. 上线前真实验收清单
++
++不要没测就收客户的钱。按顺序做完以下测试：
++
++1. **小额支付到账测试**：登录一个普通测试账号，在「钱包」充最小档位（例如 1 元），用你自己的微信扫一次完成支付。
++   - 预期：页面 1~10 秒内自动变为支付成功，余额增加对应额度；「充值记录」状态变为已完成。
++   - 用支付宝再测一笔。
++2. **回调异常测试（可选）**：在服务器 `docker compose ... logs new-api` 中查看正常回调日志（会有 `signature verified` 与成功入账记录）。
++3. **卡密测试**：
++   - 在「兑换码」生成一张 $1（额度 `500000`）测试卡密；
++   - 用测试账号兑换一次，确认余额增加；
++   - 再兑换一次同一张卡密，确认提示已使用/失败、余额**不会**二次增加。
++4. **提现与结算核对**：确认易支付商户后台的资金已真实入账你的余额，并了解提现手续费与到账周期（优先选择有正规资质、口碑稳定的支付服务商，警惕低费率跑路盘）。
++5. **退款规则**：在线充值属于虚拟额度服务，建议在网站公告里写明充值与退款规则。
+diff --git a/docs/commercial/pricing-and-ratio.md b/docs/commercial/pricing-and-ratio.md
+new file mode 100644
+index 0000000..f2cb6fb
+--- /dev/null
++++ b/docs/commercial/pricing-and-ratio.md
+@@ -0,0 +1,113 @@
++# 定价与毛利核算指南
++
++中转站赚钱的核心不是「卖得便宜」，而是**每一档模型扣费都要清晰覆盖上游成本，同时让用户看得懂**。本文解释 New API 底座的计费单位、倍率体系以及如何核算毛利。
++
++## 1. 计费底层单位（最重要，别搞错）
++
++系统内部统一用 **`quota`（配额点数）** 记账，换算公式：
++
++\[
++500,000\ \text{quota} = 1\ \text{美元额度（\$1）}
++\]
++
++- 后台生成卡密时，输入框填的是**美元展示额度**（默认展示单位为 USD 时）：填 `1` 就是 $1 额度（内部存为 `500,000` quota），填 `10` 就是 $10 额度（内部 `5,000,000` quota）。
++- **千万不要把 500000 填进按美元展示的输入框**，否则会生成价值 50 万美元的天价卡密。
++- 充值汇率参数 `Price`（单位：元/$1）：默认 `7.3`，意思是客户花 `7.3` 元人民币买到 `$1`（即 `500,000` quota）的额度。
++
++## 2. 模型倍率（Model Ratio）与补全倍率（Completion Ratio）
++
++New API 按 token 数扣费，核心公式（OpenAI 类模型常见规则）：
++
++\[
++\text{单次扣费 quota} = \Big(\text{输入 tokens} + \text{输出 tokens} \times \text{补全倍率}\Big) \times \text{模型倍率} \times \text{分组倍率} \times \frac{500,000}{\text{基准计费单位}}
++\]
++
++在 New API 默认规则下，更直观记法：
++
++- **模型倍率（ModelRatio）**：相对「$0.002 / 1K tokens（即 $2 / 1M tokens，基准模型 GPT-4 老定价锚点）」的倍数。
++  - 例如某模型输入价格是 `$2 / 1M tokens`，则 `ModelRatio = 1`；输入价格是 `$0.15 / 1M`，则 `ModelRatio = 0.075`；输入价格是 `$3 / 1M`，则 `ModelRatio = 1.5`。
++- **补全倍率（CompletionRatio）**：输出相对输入的价格倍数。
++  - 若输出单价是输入单价的 3 倍（例如输入 $2 / 1M、输出 $6 / 1M），则补全倍率填 `3`；若输入输出同价，填 `1`。
++
++### 按「固定单价」模式更不容易算错
++
++New API 也支持在「模型定价」里按「模型价格（ModelPrice）」直接按次计费，或对支持的模型直接按每百万 token 美元单价配置。零基础运营建议优先使用**按百万 token 美元单价 / 倍率换算表**逐项核对。
++
++## 3. 快速换算对照表
++
++换算关系：`模型倍率 = 输入单价($/1M tokens) ÷ 2`。
++
++| 上游输入单价（$/1M tokens） | 上游输出单价（$/1M tokens） | 模型倍率 ModelRatio | 补全倍率 CompletionRatio |
++| --- | --- | --- | --- |
++| $0.15 | $0.60 | 0.075 | 4 |
++| $0.25 | $1.00 | 0.125 | 4 |
++| $0.27 | $1.10 | 0.135 | ~4.074 |
++| $1.00 | $5.00 | 0.5 | 5 |
++| $2.00 | $10.00 | 1 | 5 |
++| $3.00 | $15.00 | 1.5 | 5 |
++
++## 4. 算清你的毛利率
++
++假设你上游真实成本是输入 `$0.27 / 1M`、输出 `$1.10 / 1M`（示例价格，非实时报价，上架前务必以供应商官网实时价格为准）：
++
++### 第一步：确定进货汇率成本
++
++如果上游充值 1 美元实际花你 `7.2` 元人民币（含充值手续费），你的上游美元成本人民币单价就是 `7.2 元 / $1`。
++
++### 第二步：设置站点充值汇率（`Price`）与模型倍率
++
++假设你设定充值汇率 `Price = 7.5`（客户付 7.5 元得 $1 站内额度，你每收 1 元相当于给客户 `1/7.5 = 0.1333` 美元站内购买力）：
++
++为了让你在上游成本基础上有约 **30% 毛利**，你需要让「客户为这批 token 支付的站内美元 × Price」是「上游成本美元 × 你的上游汇率」的约 `1 / (1 - 0.30) ≈ 1.43` 倍。
++
++简化口算公式（假设你的上游成本汇率与站点 `Price` 接近）：
++
++\[
++\text{加价倍率} = \frac{1}{1 - \text{目标毛利率}}
++\]
++
++| 目标毛利率 | 建议加价倍率（在上游原价基础上乘） |
++| --- | --- |
++| 15% | 1.18× |
++| 25% | 1.33× |
++| 30% | 1.43× |
++| 40% | 1.67× |
++
++把上面基础模型倍率乘以加价倍率，填进「模型倍率」（补全倍率保持不变，因为输入输出同比例放大）。
++
++## 5. 分组倍率与防亏本配置
++
++1. **分组倍率（Group Ratio）**：`default` 分组默认倍率为 `1`。如果你为了促销把 `default` 分组倍率设成 `0.8`，全站所有模型都会打 8 折！调价前一定先看分组倍率。
++2. **特殊分组**：可建 `vip` 分组设倍率 `0.95`（给大客户 95 折），给 `default` 保持标准定价。
++3. **防羊毛底线**：
++   - 新用户注册赠送 `QuotaForNewUser` 保持 `0`（初始化脚本已默认设为 0）。
++   - 邀请奖励 `QuotaForInviter` 前期设为 `0` 或极小金额，防止被批量刷号。
++   - 不为「0 元白嫖」开放高成本模型，模型倍率未配置或未定价的模型默认不要在渠道里乱放（系统对未定价模型可能按默认倍率计费或直接报错，上线前务必核对「模型定价」列表）。
++4. **每周复盘**：在后台「数据看板」和「使用日志」里抽查消耗最大的几个模型，对比上游平台后台的扣费账单与站内收入，确认毛利为正。
+diff --git a/docs/commercial/security.md b/docs/commercial/security.md
+new file mode 100644
+index 0000000..b3ea30f
+--- /dev/null
++++ b/docs/commercial/security.md
+@@ -0,0 +1,91 @@
++# 安全基线与密钥管理
++
++商业中转站手里握着「上游模型 API Key」和「客户预充值资金」，安全是生死线。本文列出本修改版内置的安全机制与站长必须遵守的安全纪律。
++
++## 1. 渠道上游 Key 加密存储（AES-256-GCM）
++
++### 工作原理
++
++- 传统中转站把上游 Key 明文存在数据库 `channels.key` 字段里，一旦数据库泄露（备份外泄、注入漏洞、服务器被入侵），所有上游账号都会被盗刷。
++- 本修改版内置 `common/key_vault.go` 与 GORM 模型钩子：
++  - **加密算法**：AES-256-GCM（带完整性认证，防密文篡改）。
++  - **密钥派生**：使用环境变量 `CHANNEL_KEY_SECRET`（主密钥）经 SHA-256 加盐域分隔派生 32 字节 AES 密钥。
++  - **随机 Nonce**：每次加密使用 12 字节密码学安全随机数（`crypto/rand`），相同明文每次密文都不同。
++  - **密文标识**：密文统一以 `enc:v1:` 为前缀，用 Base64 Raw URL 编码存储。
++
++### 覆盖范围与兼容行为
++
++- 新增渠道（`Create`）、全量保存（`Save`）、单字段更新（`Update("key", ...)`）以及 `Updates(map)` 更新 `key` 列时都会自动加密。
++- 数据库读出时（`AfterFind`）自动解密回明文到内存结构体；写库完成后调用方手里的内存结构体仍保持明文，不影响渠道测试和调度。
++- 系统启动数据库迁移（`migrateDB`）末尾自动执行 `MigratePlaintextChannelKeys()`，分批（每批 200 条）把历史明文渠道 Key 转为密文；已带 `enc:v1:` 前缀的行自动跳过（幂等）。
++- 未启用加密（环境变量全空，且回退 `CRYPTO_SECRET`/`SESSION_SECRET` 长度不足 16 位）时，行为与上游一致（明文透传），方便本地开发。
++
++### 密钥生命周期铁律
++
++1. **生成一次，永久不变**：`install.sh` 已自动生成强随机 `CHANNEL_KEY_SECRET` 写入 `deploy/server/.env`。
++2. **绝不更换**：如果更换 `CHANNEL_KEY_SECRET`，所有旧密文都将解密失败（调用渠道会报错，无法使用），唯一的补救办法是人工逐个渠道重填上游明文 Key。
++3. **离线备份**：把 `.env` 中的 `CHANNEL_KEY_SECRET` 抄录到密码管理器或离线加密 U 盘。不要只留在服务器上。
++4. **泄露应急**：如果怀疑 `CHANNEL_KEY_SECRET` 泄露，不要直接改环境变量！正确顺序是：先在后台逐个渠道把新上游 Key 准备好 → 安排停机窗口 → 先用旧密钥启动导出明文 → 停机换用新密钥导入密文（或先清空库内 key 后重填新 key）。如有需要可联系技术支持协助做密钥轮换。
++
++## 2. 资金与支付安全
++
++- **注册零赠送**：`QuotaForNewUser=0` 由初始化脚本强制写入，防止羊毛党批量注册免费调用你的付费渠道。
++- **卡密并发安全**：卡密兑换依赖数据库事务与状态 CAS 更新，20 个并发同时兑换同一张卡密也只有 1 个能成功，其余全部返回已使用。
++- **卡密导出安全**：`scripts/export-redemptions.py` 导出的 CSV 等同于现金券，导出后存放在本地安全目录，不要上传公共网盘或 GitHub。
++- **易支付金额核验**：回调实付金额与本地订单不一致一律拒绝入账并返回 `fail`，详细见《易支付接入实操》。
++
++## 3. 服务器与网络安全基线
++
++### 必做项
++
++1. **SSH 加固**：
++   - 修改默认 22 端口或使用密钥登录并禁用密码登录（熟练后再改，避免把自己锁外面）。
++   - 云厂商安全组放行 `80`、`443`，`22` 只对你的固定 IP 开放。
++2. **不暴露内部端口**：`docker-compose.yml` 中 PostgreSQL（5432）、Redis（6379）、网关（3000）均未映射到宿主机 `0.0.0.0`，只在 Docker 内部网络互通。切勿手动加 `ports: - "5432:5432"` 把数据库暴露到公网。
++3. **`.env` 文件保护**：
++   - 权限必须为 `600`（`chmod 600 deploy/server/.env`）。
++   - 仓库 `.gitignore` 已忽略 `.env`，切勿执行 `git add -f deploy/server/.env`。
++   - 不要对公网开启目录浏览或把 `.env` 放进 Caddy 静态目录。
++4. **管理员账号**：
++   - 安装脚本生成的随机初始密码请立即修改，密码长度建议 ≥ 16 位。
++   - 登录后可在 `/security`（安全与访问）绑定 Passkey（通行密钥）开启硬件级二次验证。
++5. **HTTPS 强制**：仅通过 `https://` 域名对外提供服务，不要把 `http://IP:3000` 发给客户。
++
++## 4. 合规与内容风控提示
++
++本系统提供模型转发能力，你作为站点经营者需自行承担面向客户的合规责任：
++
++- **保留页脚署名与源码链接**：AGPLv3 与上游 `NOTICE` 附加条款要求不得删除 `Frontend design and development by New API contributors.`、原项目链接以及本修改版源码链接。
++- **上游服务条款**：转售某些模型厂商的 API 可能受其服务条款（ToS）限制，请提前阅读供应商条款，选择允许商用分发的上游或正规云厂商渠道。
++- **用户协议与滥用监控**：建议在后台配置公告/用户协议，禁止客户用于违法用途；定期查看「使用日志」中的异常高频请求、异常模型报错和异常 IP。
++- **支付合规**：遵守所选支付服务商的商户协议与适用法律法规。
