@@ -398,6 +398,9 @@ func migrateDB() error {
 			return err
 		}
 	}
+	if err := MigratePlaintextChannelKeys(); err != nil {
+		common.SysLog("channel key migration error: " + err.Error())
+	}
 	return nil
 }
 
